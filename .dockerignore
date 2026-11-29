@@ -1,0 +1,17 @@
+# Files that must never reach an image: data, models, secrets, local tooling.
+.git
+
+
+.venv/
+__pycache__/
+.pytest_cache/
+*.py[cod]
+data/
+.env
+
+# Terraform local state and generated plans; commit .terraform.lock.hcl.
+**/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+*.plan
