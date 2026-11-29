@@ -1,0 +1,18 @@
+# Pinned versions go stale. Dependabot opens a pull request when a newer one exists,
+# and the CI workflows check that pull request like any other.
+version: 2
+updates:
+  # The actions pinned by commit in .github/workflows
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+
+  # The base images in the Dockerfile: Python and uv
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
