@@ -85,8 +85,8 @@ What this run shows:
 - Five images were processed and the experiment ended as `COMPLETED`.
 - The whole run took 7.2 seconds, including the first generation of the fixtures. The limit in the
   verification task is 180 seconds.
-- `mask_path` is an absolute path of this machine. Data generated on the host is therefore not usable
-  inside a container; the starter guide lists this under its known limitations.
+- `mask_path` is an absolute path of this machine. Data generated on the host can be used inside a
+  container only if it is mounted at the same path; the starter guide lists this under its known limitations.
 - Every result carries the same `model_sha256`, the digest of the generated mock weights file.
 
 ### The results in the two databases
@@ -154,5 +154,6 @@ head -5 data/objects/reports/demo-local.json
       "image_id": "image-001",
 ```
 
-The API returned the five results, the export was queued, and the worker wrote the report file.
-This is the starting point: everything the assignment asks to demonstrate already works on the host.
+The API returned the five results and the export was queued. A report file for the experiment existed
+afterwards. The worker's log, which would tie the file to this task, was not recorded in this run.
+This is the starting point: the starter runs on the host before any change.
