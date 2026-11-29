@@ -1,0 +1,37 @@
+# Dev's delivery path: the API, the worker, the analysis steps and the Terraform configuration.
+# Every step is a make target, the same one a developer runs.
+name: ci-core-dev
+
+on:
+  pull_request:
+    paths: &dev-paths
+      - "services/**"
+      - "pipelines/**"
+      - "scripts/**"
+      - "tests/**"
+      - "requirements-local.txt"
+      - "Dockerfile"
+      - ".dockerignore"
+      - "Makefile"
+      - ".github/workflows/ci-core-dev.yml"
+  push:
+    branches: [main]
+    paths: *dev-paths
+
+# In a pull request a new push cancels the run still going for the previous one.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# The job only reads the code.
+permissions:
+  contents: read
+
+jobs:
+  app:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      # Pinned to a commit: a tag can be moved, a commit cannot.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: make test-dev
