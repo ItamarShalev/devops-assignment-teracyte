@@ -8,6 +8,9 @@ on:
       - "examples/model_lifecycle/**"
       - "tests/test_model_lifecycle.py"
       - "requirements-local.txt"
+      # The train image installs these too, through requirements-local.txt.
+      - "services/api/requirements.txt"
+      - "pipelines/steps/*/requirements.txt"
       - "Dockerfile"
       - ".dockerignore"
       - "Makefile"
@@ -32,4 +35,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Nothing after the checkout talks to GitHub, so the token is not kept on disk.
+          persist-credentials: false
       - run: make test-ml
