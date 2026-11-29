@@ -2,16 +2,17 @@
 .git
 
 
-.venv/
-__pycache__/
-.pytest_cache/
-*.py[cod]
+**/.venv/
+**/__pycache__/
+**/.pytest_cache/
+**/*.py[cod]
 data/
-.env
+**/.env
+**/.env.*
 
 # Terraform local state and generated plans; commit .terraform.lock.hcl.
 **/.terraform/
-*.tfstate
-*.tfstate.*
-*.tfplan
-*.plan
+**/*.tfstate
+**/*.tfstate.*
+**/*.tfplan
+**/*.plan
