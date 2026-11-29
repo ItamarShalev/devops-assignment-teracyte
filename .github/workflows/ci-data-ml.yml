@@ -1,0 +1,35 @@
+# Data/ML's delivery path: the training example and, later, model candidates.
+# It builds only the "train" target, so it never rebuilds the API.
+name: ci-data-ml
+
+on:
+  pull_request:
+    paths: &ml-paths
+      - "examples/model_lifecycle/**"
+      - "tests/test_model_lifecycle.py"
+      - "requirements-local.txt"
+      - "Dockerfile"
+      - ".dockerignore"
+      - "Makefile"
+      - ".github/workflows/ci-data-ml.yml"
+  push:
+    branches: [main]
+    paths: *ml-paths
+
+  # A button in the Actions tab, to run the workflow manually.
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  model:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: make test-ml
