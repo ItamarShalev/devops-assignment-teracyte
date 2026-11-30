@@ -14,8 +14,11 @@ COMPOSE := docker compose
 # One-shot commands run in the analysis service: same image, same data volume.
 RUN := $(COMPOSE) run --rm analysis
 
+# A digest that no real file has. "verify-fail" uses it as the expected value.
+WRONG_SHA256 := 0000000000000000000000000000000000000000000000000000000000000000
+
 # These names are commands, not files that make should look for.
-.PHONY: help build build-dev build-ml test test-dev test-ml up down fixtures analysis smoke lock lock-check
+.PHONY: help build build-dev build-ml test test-dev test-ml up down fixtures analysis smoke lock lock-check verify verify-fail
 
 help: ## List the commands
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "%-12s %s\n", $$1, $$2}'
@@ -74,3 +77,10 @@ smoke: ## Check the API results and a Celery export for EXPERIMENT
 	done
 	$(COMPOSE) exec -T worker test -s data/objects/reports/$(EXPERIMENT).json
 	$(COMPOSE) logs --tail 3 worker
+
+verify: ## Run one analysis and verify its results in PostgreSQL and MongoDB
+	$(RUN) python -m tests.e2e_verify
+
+verify-fail: ## Prove the check can fail: a wrong expected digest must give exit code 1
+	$(RUN) python -m tests.e2e_verify --expected-sha256 $(WRONG_SHA256); \
+	code=$$?; echo "exit code: $$code"; test $$code -eq 1
