@@ -1,6 +1,7 @@
 """Sequential baseline runner; Argo orchestration is an optional extension."""
 
 import argparse
+import hashlib
 import json
 import os
 import subprocess
@@ -33,7 +34,21 @@ def main() -> None:
         # Imported here so that a run without --model needs nothing new.
         from scripts.select_model import select_model
 
-        model_path = str(select_model(args.model)[0])
+        try:
+            selected_path, recorded_sha256 = select_model(args.model)
+        except (OSError, KeyError, ValueError) as error:
+            sys.exit(f"cannot select model {args.model}: {error}")
+        if not selected_path.is_file():
+            sys.exit(f"model {args.model} is not in the model store: download it first")
+        # Checked before any image is processed: the file is the one that Git records.
+        with selected_path.open("rb") as model_file:
+            actual_sha256: str = hashlib.file_digest(model_file, "sha256").hexdigest()
+        if actual_sha256 != recorded_sha256:
+            sys.exit(
+                f"model {args.model}: digest mismatch: Git says {recorded_sha256}, "
+                f"the file is {actual_sha256}"
+            )
+        model_path = str(selected_path)
     mongo_url = os.getenv("MONGO_URL", "mongodb://localhost:27018")
     with MongoClient(mongo_url) as mongo:
         mongo["experiments"]["experiments"].update_one(
