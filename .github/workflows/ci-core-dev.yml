@@ -60,6 +60,13 @@ jobs:
       - name: Check the API results and a Celery export
         run: make smoke
 
+      - name: Verify one experiment in both databases
+        run: make verify
+
+      # The check must be able to fail: a wrong expected digest has to give exit code 1.
+      - name: Prove that the verification can fail
+        run: make verify-fail
+
       # Keep the service logs, also when a step above failed: that is when they are needed.
       - name: Collect the service logs
         if: always()
