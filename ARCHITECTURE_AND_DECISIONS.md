@@ -208,8 +208,8 @@ flowchart TD
   the score again: it reads the score that was recorded at training time.
 - **Why:** The first three checks take seconds, also for a big model. An evaluation on a
   real model takes minutes or hours on a GPU, so it runs once, in the training job.
-  The gate does not protect against an attacker. It catches honest mistakes: a file that was copied
-  wrongly, or a score that belongs to an earlier run.
+  The gate does not protect against an attacker. It catches honest mistakes, such as a file
+  that was copied wrongly.
 - **Alternative:** Compute the score again in the gate. For the toy model that costs almost
   nothing, so it would be free here, but it would not show how a real model is handled.
 - **Trade-off:** The digest covers the model file only. If someone edits the recorded score by
@@ -220,6 +220,7 @@ flowchart TD
 - **Decision:** `make promote VERSION=v1` runs the gate. Only if it passes, it writes
   `models/production.env` and moves the version file to `releases`. A person commits the two
   changes and opens a pull request. Rollback is the same command with an earlier release.
+  The default score limit is 0.001; `MAX_MSE=<n>` changes it for one command.
 - **Why:** A new model must not reach production without a person's review. So publishing
   and promoting are two commands, and the pull request is the approval.
   The history of the pointer file in Git shows every version production used, and when.
