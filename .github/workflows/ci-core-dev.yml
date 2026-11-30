@@ -11,6 +11,8 @@ on:
       - "tests/**"
       - "requirements-local.txt"
       - "requirements.lock"
+      # The model versions and the production pointer: the handoff contract with Data/ML.
+      - "models/**"
       - "Dockerfile"
       - "compose.yaml"
       - ".dockerignore"
@@ -70,6 +72,18 @@ jobs:
       # The time limit must stop a run that is too slow.
       - name: Prove that the time limit stops the analysis
         run: make verify-timeout
+
+      # Model-consumer check with the real model: this runner starts with an empty model store,
+      # so the release that production uses is downloaded and checked against its digest in Git.
+      - name: Download the production model
+        if: hashFiles('models/production.env') != ''
+        run: make download VERSION=production
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - name: Verify the analysis with the production model
+        if: hashFiles('models/production.env') != ''
+        run: make verify MODEL=production
 
       # Keep the service logs, also when a step above failed: that is when they are needed.
       - name: Collect the service logs

@@ -160,3 +160,43 @@ promote: build-ml ## Select VERSION for production, only if it passes the gate
 	mkdir -p models/releases
 	if [ -f $(CANDIDATE) ]; then mv $(CANDIDATE) $(RELEASE); fi
 	cat $(POINTER)
+
+# ---- Shared model store: GitHub Releases ----
+
+# Any machine, also a CI runner that starts empty, gets a model from here by name.
+# The names start with "model-", so they do not mix with the tags of the code.
+# The store shows the state too: a candidate is a pre-release, a release is a full release.
+# In the cloud this is object storage; only these three targets change.
+.PHONY: upload download mark-release
+upload: build-ml ## Upload VERSION to the shared model store (GitHub Releases)
+	@test -f "$(CANDIDATE)" || test -f "$(RELEASE)" \
+		|| { echo "$(VERSION) is not a candidate or a release: publish it first"; exit 1; }
+	# Only a file that still matches its digest is uploaded.
+	$(HANDOFF) gate --version $(VERSION) > /dev/null
+	dir=$$(mktemp -d); \
+	for file in model.json evaluation.json; do \
+		$(COMPOSE) run --rm train cat /model-store/$(VERSION)/$$file > $$dir/$$file || exit 1; \
+	done; \
+	state=$$(test -f "$(CANDIDATE)" && echo --prerelease); \
+	gh release create model-$(VERSION) $$dir/model.json $$dir/evaluation.json $$state \
+		--title "Model $(VERSION)" --notes "Model version $(VERSION). Its details are in Git."
+
+mark-release: ## Mark the production release as a full release in the shared model store
+	version=$$(sed -n 's/^MODEL_VERSION=//p' $(POINTER)); \
+	gh release edit model-$$version --prerelease=false --latest
+
+download: build-ml ## Download VERSION (or VERSION=production) into the local model store
+	@test -n "$(VERSION)" || { echo "usage: make download VERSION=v1 or VERSION=production"; exit 1; }
+	# "production" means the release named in the pointer file.
+	version=$(VERSION); \
+	if [ "$$version" = production ]; then \
+		version=$$(sed -n 's/^MODEL_VERSION=//p' $(POINTER)); \
+	fi; \
+	dir=$$(mktemp -d); \
+	gh release download model-$$version --dir $$dir || exit 1; \
+	chmod -R a+rX $$dir; \
+	$(COMPOSE) run --rm --volume $$dir:/download:ro train \
+		sh -c "mkdir -p /model-store/$$version && cp /download/* /model-store/$$version/" \
+		|| exit 1; \
+	echo "downloaded $$version, now checking it against the digest in Git"; \
+	$(HANDOFF) gate --version $$version

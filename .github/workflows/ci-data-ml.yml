@@ -1,9 +1,11 @@
 # Data/ML's delivery path: the training example, the handoff tool and the model versions.
 # It builds only the "train" target, so it never rebuilds the API.
 #
-# Two jobs:
-#   checks  on every change: unit tests and a short training run. No model is kept.
-#   train   only from the button: train a model and publish it as a candidate.
+# Three jobs:
+#   checks   on every change: unit tests, a short training run, and a check of every
+#            candidate and of the production release, downloaded from the shared model store.
+#   train    only from the button: train a model, publish it as a candidate and upload it.
+#   release  after a merge to main: mark the production release in the shared model store.
 #
 # This is the simple form: the "train" job runs the training itself and waits for it.
 # With real training, which takes hours on GPU machines, it would work like this:
@@ -70,12 +72,34 @@ jobs:
       - name: Run a short training as a smoke test
         run: make train RUN=smoke-${{ github.sha }}
 
+      # A model-only change, such as a new candidate file, is checked without training:
+      # each model is downloaded from the shared model store, and the gate checks it
+      # against the digest in Git.
+      - name: Download every candidate and check it
+        run: |
+          for file in models/candidates/*.json; do
+            [ -e "$file" ] || continue
+            make download VERSION="$(basename "$file" .json)"
+          done
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      - name: Download the production release and check it
+        if: hashFiles('models/production.env') != ''
+        run: make download VERSION=production
+        env:
+          GH_TOKEN: ${{ github.token }}
+
   train:
     # The real training. It starts only when a person asks for it.
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    permissions:
+      # Only this job and "release" write to the shared model store.
+      contents: write
     env:
+      GH_TOKEN: ${{ github.token }}
       # Inputs go through the environment, never straight into a command line.
       RUN_NAME: ${{ inputs.run }}
       VERSION_NAME: ${{ inputs.version }}
@@ -96,9 +120,33 @@ jobs:
       - name: Check the candidate in the model store
         run: make gate VERSION="$VERSION_NAME"
 
+      # A candidate is a pre-release in the shared model store. It is not selected for anything.
+      - name: Upload the candidate to the shared model store
+        run: make upload VERSION="$VERSION_NAME"
+
       # A person downloads the file and opens a pull request with it.
       - name: Keep the candidate file
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: candidate
           path: models/candidates/
+
+  release:
+    # After a promotion is merged, the shared model store says the same as Git:
+    # the version in the production pointer is a full release.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Mark the production release in the shared model store
+        if: hashFiles('models/production.env') != ''
+        run: make mark-release
+        env:
+          GH_TOKEN: ${{ github.token }}
