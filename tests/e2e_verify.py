@@ -1,0 +1,144 @@
+"""Run one analysis and verify its results in PostgreSQL and MongoDB.
+
+Exit codes:
+0 - all checks passed
+1 - a check failed
+2 - the analysis failed
+3 - timeout.
+"""
+
+import argparse
+import hashlib
+import json
+import os
+import secrets
+import signal
+import subprocess
+import sys
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+import psycopg
+from pymongo import MongoClient
+
+# The repository root: this file is in tests/, one level below it.
+ROOT: Path = Path(__file__).resolve().parents[1]
+# The five images the starter generates. The check wants exactly these.
+EXPECTED_IMAGE_IDS: list[str] = [f"image-{number:03d}" for number in range(1, 6)]
+
+
+def sha256_of_file(path: Path) -> str:
+    """Return the SHA-256 of a file, read in chunks so a large model does not fill memory."""
+    digest = hashlib.sha256()
+    with path.open("rb") as file:
+        for chunk in iter(lambda: file.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def run_analysis(experiment_id: str, timeout_seconds: float) -> tuple[int | None, float]:
+    """Run the analysis. Return its exit code (None on timeout) and the elapsed seconds."""
+    # A monotonic clock never jumps when the system time is changed.
+    start: float = time.monotonic()
+    # A new session gives the runner its own process group, so the steps it starts
+    # can be stopped together with it.
+    process = subprocess.Popen(
+        [sys.executable, "-m", "scripts.run_local", "--experiment-id", experiment_id],
+        cwd=ROOT,
+        start_new_session=True,
+    )
+    try:
+        exit_code: int | None = process.wait(timeout=timeout_seconds)
+    except subprocess.TimeoutExpired:
+        # Stop the runner and every step it started.
+        os.killpg(process.pid, signal.SIGKILL)
+        process.wait()
+        exit_code = None
+    return exit_code, time.monotonic() - start
+
+
+def check(name: str, passed: bool, detail: str) -> bool:
+    """Print one line for a check and return its result."""
+    print(f"{'PASS' if passed else 'FAIL'}  {name}: {detail}")
+    return passed
+
+
+def check_postgres(experiment_id: str, expected_sha256: str) -> bool:
+    """Exactly the five expected images, each with the expected model digest."""
+    postgres_url: str = os.getenv(
+        "POSTGRES_URL", "postgresql://starter:starter@localhost:15432/experiments"
+    )
+    with psycopg.connect(postgres_url) as connection:
+        rows: list[tuple[str, str]] = connection.execute(
+            "SELECT image_id, model_sha256 FROM image_metrics"
+            " WHERE experiment_id = %s ORDER BY image_id",
+            (experiment_id,),
+        ).fetchall()
+    image_ids: list[str] = [row[0] for row in rows]
+    digests: set[str] = {row[1] for row in rows}
+    ids_ok: bool = check("PostgreSQL rows", image_ids == EXPECTED_IMAGE_IDS, f"found {image_ids}")
+    digest_ok: bool = check(
+        "model digest",
+        digests == {expected_sha256},
+        f"expected {expected_sha256}, found {sorted(digests)}",
+    )
+    return ids_ok and digest_ok
+
+
+def check_mongo(experiment_id: str) -> bool:
+    """The experiment is marked COMPLETED and counts five results."""
+    mongo_url: str = os.getenv("MONGO_URL", "mongodb://localhost:27018")
+    with MongoClient(mongo_url) as mongo:
+        document: dict | None = mongo["experiments"]["experiments"].find_one(
+            {"_id": experiment_id}
+        )
+    # A missing document must fail the checks, not crash the script.
+    status: str | None = document.get("status") if document else None
+    count: int | None = document.get("result_count") if document else None
+    status_ok: bool = check("MongoDB status", status == "COMPLETED", f"found {status}")
+    count_ok: bool = check(
+        "MongoDB result_count", count == len(EXPECTED_IMAGE_IDS), f"found {count}"
+    )
+    return status_ok and count_ok
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--timeout", type=float, default=180.0, help="seconds allowed for the analysis")
+    parser.add_argument("--expected-sha256", help="default: computed from the model file")
+    args = parser.parse_args()
+
+    manifest_path: Path = ROOT / "data" / "manifest.json"
+    if not manifest_path.exists():
+        print("FAIL  fixtures: data/manifest.json is missing, run the fixtures first")
+        return 2
+
+    # 1. The expected digest, from the model file itself, before anything runs.
+    manifest: dict = json.loads(manifest_path.read_text())
+    expected_sha256: str = args.expected_sha256 or sha256_of_file(ROOT / manifest["model_path"])
+
+    # 2. A new experiment id, so results of an earlier run cannot pass the checks.
+    stamp: str = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    experiment_id: str = f"verify-{stamp}-{secrets.token_hex(2)}"
+    print(f"experiment: {experiment_id}")
+    print(f"expected model digest: {expected_sha256}")
+
+    # 3. The analysis, timed.
+    exit_code, seconds = run_analysis(experiment_id, args.timeout)
+    if exit_code is None:
+        print(f"FAIL  timeout: stopped after {seconds:.1f} s, the limit is {args.timeout:.0f} s")
+        return 3
+    if exit_code != 0:
+        print(f"FAIL  analysis: exit code {exit_code} after {seconds:.1f} s")
+        return 2
+    check("analysis time", True, f"{seconds:.1f} s, the limit is {args.timeout:.0f} s")
+
+    # 4. The results in both databases. Both are always checked.
+    postgres_ok: bool = check_postgres(experiment_id, expected_sha256)
+    mongo_ok: bool = check_mongo(experiment_id)
+    return 0 if postgres_ok and mongo_ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
