@@ -461,6 +461,82 @@ exit code: 2
 The traceback is cut. The runner stopped at the first failing step and returned 1. `make` reports that as
 `Error 1` and itself exits with 2. Both are nonzero, so a CI step that runs `make analysis` fails.
 
+### Resource limits: how they were measured
+
+This part was run in the project folder, not in the fresh clone, on the same machine (24 CPU cores).
+All numbers are bytes read from the cgroup files of the containers.
+
+Before the change, with no limits and the Celery default of one process per core, the idle worker:
+
+```bash
+docker compose exec -T worker cat /sys/fs/cgroup/memory.peak
+```
+
+```text
+1006080000
+```
+
+After the change the worker log shows two processes:
+
+```text
+worker-1  | - *** --- * --- .> concurrency: 2 (prefork)
+```
+
+The limit, the peak, the CPU limit and the number of out-of-memory kills, after `make up`,
+`make fixtures`, `make analysis` and `make smoke`:
+
+```bash
+docker compose exec -T api sh -c 'cat /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory.peak /sys/fs/cgroup/cpu.max; grep oom_kill /sys/fs/cgroup/memory.events'
+```
+
+```text
+268435456
+115216384
+100000 100000
+oom_kill 0
+```
+
+```bash
+docker compose exec -T worker sh -c 'cat /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory.peak /sys/fs/cgroup/cpu.max; grep oom_kill /sys/fs/cgroup/memory.events'
+```
+
+```text
+536870912
+219844608
+100000 100000
+oom_kill 0
+```
+
+```bash
+docker compose run --rm analysis sh -c 'python -m scripts.run_local --experiment-id limits-check > /dev/null; echo "exit code: $?"; cat /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory.peak /sys/fs/cgroup/cpu.max; grep oom_kill /sys/fs/cgroup/memory.events'
+```
+
+```text
+exit code: 0
+536870912
+160264192
+100000 100000
+oom_kill 0
+```
+
+| Service | Limit | Peak (bytes / 1,048,576) | Peak / limit |
+|---|---|---|---|
+| api | 256 MiB, 1 CPU | 110 MiB | 43% |
+| worker | 512 MiB, 1 CPU | 210 MiB | 41% |
+| analysis | 512 MiB, 1 CPU | 153 MiB | 30% |
+
+The analysis was also timed with different CPU limits and a 512 MiB memory limit. It was run with
+`docker run --cpus <n> --memory 512m` and a small timing script that is not in the repository:
+
+```text
+cpus=4 exit=0 seconds=13.3 peak_mb=169 cpu_seconds=19.7 throttled_seconds=23.3
+cpus=2 exit=0 seconds=11.8 peak_mb=169 cpu_seconds=14.3 throttled_seconds=28.1
+cpus=1 exit=0 seconds=13.8 peak_mb=169 cpu_seconds=13.4 throttled_seconds=32.2
+```
+
+One run is about 13 CPU-seconds of work, and the time is about the same with 1, 2 or 4 CPUs.
+These are single runs, so differences of a second or two are noise.
+
 ### Shutdown
 
 ```bash
