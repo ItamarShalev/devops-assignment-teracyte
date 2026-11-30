@@ -18,7 +18,7 @@ RUN := $(COMPOSE) run --rm analysis
 WRONG_SHA256 := 0000000000000000000000000000000000000000000000000000000000000000
 
 # These names are commands, not files that make should look for.
-.PHONY: help build build-dev build-ml test test-dev test-ml up down fixtures analysis smoke lock lock-check verify verify-fail
+.PHONY: help build build-dev build-ml test test-dev test-ml up down fixtures analysis smoke lock lock-check verify verify-fail verify-timeout
 
 help: ## List the commands
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "%-12s %s\n", $$1, $$2}'
@@ -84,3 +84,7 @@ verify: ## Run one analysis and verify its results in PostgreSQL and MongoDB
 verify-fail: ## Prove the check can fail: a wrong expected digest must give exit code 1
 	$(RUN) python -m tests.e2e_verify --expected-sha256 $(WRONG_SHA256); \
 	code=$$?; echo "exit code: $$code"; test $$code -eq 1
+
+verify-timeout: ## Prove the time limit works: one second is too short, so it must give exit code 3
+	$(RUN) python -m tests.e2e_verify --timeout 1; \
+	code=$$?; echo "exit code: $$code"; test $$code -eq 3
