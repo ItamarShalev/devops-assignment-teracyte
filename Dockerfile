@@ -59,9 +59,12 @@ COPY tests/ tests/
 # Default command: one analysis run. Compose gives the API and the worker their own commands.
 CMD ["python", "-m", "scripts.run_local"]
 
-# --- train: Data/ML's image. The training example only, no API code. ---
+# --- train: Data/ML's image. The training example and the handoff tool, no API code. ---
 FROM base AS train
 COPY examples/ examples/
+# The handoff tool: publish, and later the gate and the promotion.
+COPY scripts/__init__.py scripts/handoff.py scripts/
 COPY tests/test_model_lifecycle.py tests/
-# Default command: train and evaluate, writing into the staging folder of the model store.
-CMD ["python", "-m", "examples.model_lifecycle.train", "--output-dir", "/model-store/_staging"]
+# Default command: train and evaluate as the run "latest".
+# "make train RUN=<name>" writes to a folder of its own.
+CMD ["python", "-m", "examples.model_lifecycle.train", "--output-dir", "/model-store/_runs/latest"]

@@ -15,7 +15,7 @@ export API_PORT
 API_URL := http://127.0.0.1:$(API_PORT)
 COMPOSE := docker compose
 # One-shot commands run in the analysis service: same image, same data volume.
-RUN := $(COMPOSE) run --rm analysis
+IN_ANALYSIS := $(COMPOSE) run --rm analysis
 PYTEST := python -m pytest -q -p no:cacheprovider
 # A digest that no real file has. "verify-fail" uses it as the expected value.
 WRONG_SHA256 := 0000000000000000000000000000000000000000000000000000000000000000
@@ -73,10 +73,10 @@ down: ## Stop everything. The data volume is kept
 	$(COMPOSE) --profile jobs down
 
 fixtures: ## Generate the five test images and the mock model, inside a container
-	$(RUN) python -m scripts.generate_mock_data
+	$(IN_ANALYSIS) python -m scripts.generate_mock_data
 
 analysis: ## Run the analysis once. EXPERIMENT=<id> names the run
-	$(RUN) python -m scripts.run_local --experiment-id $(EXPERIMENT)
+	$(IN_ANALYSIS) python -m scripts.run_local --experiment-id $(EXPERIMENT)
 
 smoke: ## Check the API results and a Celery export for EXPERIMENT
 	curl --fail --silent $(API_URL)/experiments/$(EXPERIMENT)/results
@@ -97,18 +97,36 @@ smoke: ## Check the API results and a Celery export for EXPERIMENT
 
 .PHONY: verify verify-fail verify-timeout
 verify: ## Run one analysis and verify its results in PostgreSQL and MongoDB
-	$(RUN) python -m tests.e2e_verify
+	$(IN_ANALYSIS) python -m tests.e2e_verify
 
 verify-fail: ## Prove the check can fail: a wrong expected digest must give exit code 1
-	$(RUN) python -m tests.e2e_verify --expected-sha256 $(WRONG_SHA256); \
+	$(IN_ANALYSIS) python -m tests.e2e_verify --expected-sha256 $(WRONG_SHA256); \
 	code=$$?; echo "exit code: $$code"; test $$code -eq 1
 
 verify-timeout: ## Prove the time limit works: a one-second limit must give exit code 3
-	$(RUN) python -m tests.e2e_verify --timeout 1; \
+	$(IN_ANALYSIS) python -m tests.e2e_verify --timeout 1; \
 	code=$$?; echo "exit code: $$code"; test $$code -eq 3
 
 # ---- Model handoff ----
 
-.PHONY: train
-train: ## Train and evaluate the toy model in the train image, into the model store
-	$(COMPOSE) run --rm --build train
+# Runs the handoff tool in the train image. Only that image can write to the model store.
+HANDOFF := $(COMPOSE) run --rm --build train python -m scripts.handoff
+CANDIDATE := models/candidates/$(VERSION).json
+
+.PHONY: train publish
+# RUN names one training run. It has no default, so two runs never overwrite each other
+# by accident, and "publish" always says which run it takes.
+train: ## Train and evaluate the toy model as RUN, into the model store
+	@test -n "$(RUN)" || { echo "usage: make train RUN=exp-1"; exit 1; }
+	$(COMPOSE) run --rm --build train \
+		python -m examples.model_lifecycle.train --output-dir /model-store/_runs/$(RUN)
+
+publish: ## Publish the model of RUN as VERSION, and write its metadata to models/candidates/
+	@test -n "$(VERSION)" && test -n "$(RUN)" \
+		|| { echo "usage: make publish VERSION=v1 RUN=exp-1"; exit 1; }
+	mkdir -p models/candidates
+	# Write to a temporary file first: a failed publish leaves no half-written file.
+	$(HANDOFF) publish --version $(VERSION) --run $(RUN) > $(CANDIDATE).tmp \
+		|| { rm -f $(CANDIDATE).tmp; exit 1; }
+	mv $(CANDIDATE).tmp $(CANDIDATE)
+	cat $(CANDIDATE)
