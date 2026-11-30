@@ -25,15 +25,12 @@ import psycopg
 from pymongo import MongoClient
 from pymongo.errors import PyMongoError
 
+from scripts.select_model import select_model
+
 # The repository root: this file is in tests/, one level below it.
 ROOT: Path = Path(__file__).resolve().parents[1]
 # The five images the starter generates. The check wants exactly these.
 EXPECTED_IMAGE_IDS: list[str] = [f"image-{number:03d}" for number in range(1, 6)]
-# Where published models are mounted, and the files in Git that describe them.
-STORE: Path = Path("/model-store")
-# A version has one file: under releases if it was selected for production, else under candidates.
-VERSION_FOLDERS: tuple[Path, Path] = (ROOT / "models" / "releases", ROOT / "models" / "candidates")
-POINTER: Path = ROOT / "models" / "production.env"
 
 
 def sha256_of_file(path: Path) -> str:
@@ -43,21 +40,6 @@ def sha256_of_file(path: Path) -> str:
         for chunk in iter(lambda: file.read(1024 * 1024), b""):
             digest.update(chunk)
     return digest.hexdigest()
-
-
-def select_model(name: str) -> tuple[Path, str]:
-    """Return the path and the expected digest of a version. "production" reads the pointer."""
-    if name == "production":
-        pointer: dict[str, str] = dict(
-            line.split("=", 1) for line in POINTER.read_text().splitlines() if line
-        )
-        return STORE / pointer["MODEL_ARTIFACT"], pointer["MODEL_SHA256"]
-    for folder in VERSION_FOLDERS:
-        version_file: Path = folder / f"{name}.json"
-        if version_file.is_file():
-            metadata: dict = json.loads(version_file.read_text())
-            return STORE / metadata["artifact"], metadata["sha256"]
-    raise FileNotFoundError(f"{name} is not a candidate or a release")
 
 
 def run_analysis(

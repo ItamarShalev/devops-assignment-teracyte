@@ -17,7 +17,8 @@ COMPOSE := docker compose
 # One-shot commands run in the analysis service: same image, same data volume.
 IN_ANALYSIS := $(COMPOSE) run --rm analysis
 PYTEST := python -m pytest -q -p no:cacheprovider
-# MODEL=production or MODEL=v1 makes the verifier use that version. Empty: Dev's fixture.
+# MODEL=production or MODEL=v1 makes the analysis and the verifier use that version.
+# Empty: Dev's fixture.
 MODEL_FLAG := $(if $(MODEL),--model $(MODEL))
 # A digest that no real file has. "verify-fail" uses it as the expected value.
 WRONG_SHA256 := 0000000000000000000000000000000000000000000000000000000000000000
@@ -97,8 +98,8 @@ down: ## Stop everything. The data volume is kept
 fixtures: build-dev ## Generate the five test images and the mock model, inside a container
 	$(IN_ANALYSIS) python -m scripts.generate_mock_data
 
-analysis: check-names build-dev ## Run the analysis once. EXPERIMENT=<id> names the run
-	$(IN_ANALYSIS) python -m scripts.run_local --experiment-id $(EXPERIMENT)
+analysis: check-names build-dev ## Run the analysis once. EXPERIMENT=<id> names it, MODEL=<v> too
+	$(IN_ANALYSIS) python -m scripts.run_local --experiment-id $(EXPERIMENT) $(MODEL_FLAG)
 
 smoke: check-names ## Check the API results and a Celery export for EXPERIMENT
 	curl --fail --silent $(API_URL)/experiments/$(EXPERIMENT)/results
@@ -191,6 +192,7 @@ upload: check-names build-ml ## Upload VERSION to the shared model store (GitHub
 	# Only a file that still matches its digest is uploaded.
 	$(HANDOFF) gate --version $(VERSION) > /dev/null
 	dir=$$(mktemp -d); \
+	trap 'rm -rf "$$dir"' EXIT; \
 	for file in model.json evaluation.json; do \
 		$(COMPOSE) run --rm train cat /model-store/$(VERSION)/$$file > $$dir/$$file || exit 1; \
 	done; \
@@ -210,6 +212,7 @@ download: check-names build-ml ## Download VERSION, or VERSION=production, into 
 		version=$$(sed -n 's/^MODEL_VERSION=//p' $(POINTER)); \
 	fi; \
 	dir=$$(mktemp -d); \
+	trap 'rm -rf "$$dir"' EXIT; \
 	gh release download model-$$version --dir $$dir || exit 1; \
 	chmod -R a+rX $$dir; \
 	$(COMPOSE) run --rm --volume $$dir:/download:ro train \

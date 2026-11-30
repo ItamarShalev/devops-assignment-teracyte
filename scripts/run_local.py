@@ -20,6 +20,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Run the starter pipeline locally")
     parser.add_argument("--experiment-id", default="demo-local")
     # Lets a published model be chosen from outside, without editing the generated manifest.
+    parser.add_argument("--model", help='a published version such as v1, or "production"')
     parser.add_argument("--model-path", help="default: the model named in data/manifest.json")
     args = parser.parse_args()
     data_dir = ROOT / "data"
@@ -28,6 +29,11 @@ def main() -> None:
         generate_data(data_dir)
     manifest = json.loads(manifest_path.read_text())
     model_path: str = args.model_path or manifest["model_path"]
+    if args.model:
+        # Imported here so that a run without --model needs nothing new.
+        from scripts.select_model import select_model
+
+        model_path = str(select_model(args.model)[0])
     mongo_url = os.getenv("MONGO_URL", "mongodb://localhost:27018")
     with MongoClient(mongo_url) as mongo:
         mongo["experiments"]["experiments"].update_one(
