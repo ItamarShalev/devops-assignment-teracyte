@@ -19,8 +19,8 @@ STORE: Path = Path(os.getenv("MODEL_STORE", "/model-store"))
 RUNS: Path = STORE / "_runs"
 # The two files that the supplied training code writes.
 FILES: tuple[str, str] = ("model.json", "evaluation.json")
-# The candidate files that are kept in Git, one per published version.
-CANDIDATES: Path = Path(os.getenv("MODEL_CANDIDATES", "models/candidates"))
+# The release files that are kept in Git: one per published version, promoted or not.
+RELEASES: Path = Path(os.getenv("MODEL_RELEASES", "models/releases"))
 
 
 class HandoffError(Exception):
@@ -153,10 +153,10 @@ class Gate(Command):
     def gate(self, version: str, max_mse: float) -> dict:
         """Run the four checks. Raise HandoffError at the first one that fails."""
         self.check_name(version)
-        candidate: Path = CANDIDATES / f"{version}.json"
-        if not candidate.is_file():
-            raise HandoffError(f"no candidate file {candidate}: publish the version first")
-        metadata: dict = json.loads(candidate.read_text())
+        release: Path = RELEASES / f"{version}.json"
+        if not release.is_file():
+            raise HandoffError(f"no release file {release}: publish the version first")
+        metadata: dict = json.loads(release.read_text())
         artifact: Path = STORE / metadata["artifact"]
         if not artifact.is_file():
             raise HandoffError(f"{artifact} is not in the model store")

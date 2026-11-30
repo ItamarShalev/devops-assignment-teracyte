@@ -116,7 +116,7 @@ verify-timeout: build-dev ## Prove the time limit works: a one-second limit must
 # The image is built by "build-ml", as a separate command. If the same command built and ran,
 # the build log would go to standard output and into the saved JSON.
 HANDOFF := $(COMPOSE) run --rm train python -m scripts.handoff
-CANDIDATE := models/candidates/$(VERSION).json
+RELEASE := models/releases/$(VERSION).json
 # The file that says which version production uses. It is kept in Git.
 POINTER := models/production.env
 
@@ -128,15 +128,15 @@ train: build-ml ## Train and evaluate the toy model as RUN, into the model store
 	$(COMPOSE) run --rm train \
 		python -m examples.model_lifecycle.train --output-dir /model-store/_runs/$(RUN)
 
-publish: build-ml ## Publish the model of RUN as VERSION, with its metadata in models/candidates/
+publish: build-ml ## Publish the model of RUN as VERSION, with its metadata in models/releases/
 	@test -n "$(VERSION)" && test -n "$(RUN)" \
 		|| { echo "usage: make publish VERSION=v1 RUN=exp-1"; exit 1; }
-	mkdir -p models/candidates
+	mkdir -p models/releases
 	# Write to a temporary file first: a failed publish leaves no half-written file.
-	$(HANDOFF) publish --version $(VERSION) --run $(RUN) > $(CANDIDATE).tmp \
-		|| { rm -f $(CANDIDATE).tmp; exit 1; }
-	mv $(CANDIDATE).tmp $(CANDIDATE)
-	cat $(CANDIDATE)
+	$(HANDOFF) publish --version $(VERSION) --run $(RUN) > $(RELEASE).tmp \
+		|| { rm -f $(RELEASE).tmp; exit 1; }
+	mv $(RELEASE).tmp $(RELEASE)
+	cat $(RELEASE)
 
 gate: build-ml ## Check the published VERSION before it can be used. MAX_MSE=<n> sets the limit
 	@test -n "$(VERSION)" || { echo "usage: make gate VERSION=v1"; exit 1; }

@@ -1,4 +1,4 @@
-# Data/ML's delivery path: the training example and, later, model candidates.
+# Data/ML's delivery path: the training example and the model releases.
 # It builds only the "train" target, so it never rebuilds the API.
 name: ci-data-ml
 
