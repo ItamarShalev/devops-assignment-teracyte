@@ -17,6 +17,8 @@ COMPOSE := docker compose
 # One-shot commands run in the analysis service: same image, same data volume.
 IN_ANALYSIS := $(COMPOSE) run --rm analysis
 PYTEST := python -m pytest -q -p no:cacheprovider
+# MODEL=production or MODEL=v1 makes the verifier use that release. Empty: Dev's fixture.
+MODEL_FLAG := $(if $(MODEL),--model $(MODEL))
 # A digest that no real file has. "verify-fail" uses it as the expected value.
 WRONG_SHA256 := 0000000000000000000000000000000000000000000000000000000000000000
 
@@ -100,14 +102,14 @@ smoke: ## Check the API results and a Celery export for EXPERIMENT
 
 .PHONY: verify verify-fail verify-timeout
 verify: build-dev ## Run one analysis and verify its results in PostgreSQL and MongoDB
-	$(IN_ANALYSIS) python -m tests.e2e_verify
+	$(IN_ANALYSIS) python -m tests.e2e_verify $(MODEL_FLAG)
 
 verify-fail: build-dev ## Prove the check can fail: a wrong expected digest must give exit code 1
-	$(IN_ANALYSIS) python -m tests.e2e_verify --expected-sha256 $(WRONG_SHA256); \
+	$(IN_ANALYSIS) python -m tests.e2e_verify $(MODEL_FLAG) --expected-sha256 $(WRONG_SHA256); \
 	code=$$?; echo "exit code: $$code"; test $$code -eq 1
 
 verify-timeout: build-dev ## Prove the time limit works: a one-second limit must give exit code 3
-	$(IN_ANALYSIS) python -m tests.e2e_verify --timeout 1; \
+	$(IN_ANALYSIS) python -m tests.e2e_verify $(MODEL_FLAG) --timeout 1; \
 	code=$$?; echo "exit code: $$code"; test $$code -eq 3
 
 # ---- Model handoff ----

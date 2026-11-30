@@ -29,6 +29,10 @@ from pymongo.errors import PyMongoError
 ROOT: Path = Path(__file__).resolve().parents[1]
 # The five images the starter generates. The check wants exactly these.
 EXPECTED_IMAGE_IDS: list[str] = [f"image-{number:03d}" for number in range(1, 6)]
+# Where published models are mounted, and the two kinds of files in Git that describe them.
+STORE: Path = Path("/model-store")
+RELEASES: Path = ROOT / "models" / "releases"
+POINTER: Path = ROOT / "models" / "production.env"
 
 
 def sha256_of_file(path: Path) -> str:
@@ -40,17 +44,31 @@ def sha256_of_file(path: Path) -> str:
     return digest.hexdigest()
 
 
-def run_analysis(experiment_id: str, timeout_seconds: float) -> tuple[int | None, float]:
+def select_model(name: str) -> tuple[Path, str]:
+    """Return the path and the expected digest of a release. "production" reads the pointer."""
+    if name == "production":
+        pointer: dict[str, str] = dict(
+            line.split("=", 1) for line in POINTER.read_text().splitlines() if line
+        )
+        return STORE / pointer["MODEL_ARTIFACT"], pointer["MODEL_SHA256"]
+    release: dict = json.loads((RELEASES / f"{name}.json").read_text())
+    return STORE / release["artifact"], release["sha256"]
+
+
+def run_analysis(
+    experiment_id: str, model_path: Path, timeout_seconds: float
+) -> tuple[int | None, float]:
     """Run the analysis. Return its exit code (None on timeout) and the elapsed seconds."""
+    command: list[str] = [
+        sys.executable, "-m", "scripts.run_local",
+        "--experiment-id", experiment_id,
+        "--model-path", str(model_path),
+    ]
     # A monotonic clock never jumps when the system time is changed.
     start: float = time.monotonic()
     # A new session gives the runner its own process group, so the steps it starts
     # can be stopped together with it.
-    process = subprocess.Popen(
-        [sys.executable, "-m", "scripts.run_local", "--experiment-id", experiment_id],
-        cwd=ROOT,
-        start_new_session=True,
-    )
+    process = subprocess.Popen(command, cwd=ROOT, start_new_session=True)
     try:
         exit_code: int | None = process.wait(timeout=timeout_seconds)
     except subprocess.TimeoutExpired:
@@ -125,8 +143,13 @@ def read_database(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--timeout", type=float, default=180.0, help="seconds allowed for the analysis")
+    parser.add_argument(
+        "--timeout", type=float, default=180.0, help="seconds allowed for the analysis"
+    )
     parser.add_argument("--expected-sha256", help="default: computed from the model file")
+    parser.add_argument(
+        "--model", help='a release such as v1, or "production"; default: the fixture model'
+    )
     args = parser.parse_args()
 
     manifest_path: Path = ROOT / "data" / "manifest.json"
@@ -134,22 +157,35 @@ def main() -> int:
         print("FAIL  fixtures: data/manifest.json is missing, run the fixtures first")
         return 2
 
-    # 1. The expected digest, from the model file itself, before anything runs.
-    manifest: dict = json.loads(manifest_path.read_text())
-    expected_sha256: str = (
-        args.expected_sha256
-        if args.expected_sha256 is not None
-        else sha256_of_file(ROOT / manifest["model_path"])
-    )
+    # 1. The model and its expected digest, before anything runs.
+    if args.model:
+        # A release: the digest is the value recorded in Git when the release was published.
+        try:
+            model_path, expected_sha256 = select_model(args.model)
+        except (OSError, KeyError, ValueError) as error:
+            print(f"FAIL  model: cannot select {args.model}: {error!r}")
+            return 2
+    else:
+        # The fixture: the digest is computed from the file itself.
+        manifest: dict = json.loads(manifest_path.read_text())
+        model_path = ROOT / manifest["model_path"]
+        expected_sha256 = sha256_of_file(model_path) if model_path.is_file() else ""
+    if not model_path.is_file():
+        # Never fall back to another model in silence.
+        print(f"FAIL  model: {model_path} does not exist")
+        return 2
+    if args.expected_sha256 is not None:
+        expected_sha256 = args.expected_sha256
 
     # 2. A new experiment id, so results of an earlier run cannot pass the checks.
     stamp: str = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     experiment_id: str = f"verify-{stamp}-{secrets.token_hex(2)}"
     print(f"experiment: {experiment_id}")
+    print(f"model: {model_path}")
     print(f"expected model digest: {expected_sha256}")
 
     # 3. The analysis, timed.
-    exit_code, seconds = run_analysis(experiment_id, args.timeout)
+    exit_code, seconds = run_analysis(experiment_id, model_path, args.timeout)
     if exit_code is None:
         print(f"FAIL  timeout: stopped after {seconds:.1f} s, the limit is {args.timeout:.0f} s")
         return 3
