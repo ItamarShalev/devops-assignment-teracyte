@@ -153,13 +153,13 @@ A solid arrow happens by itself. A dashed arrow means a person decides.
 flowchart TD
     notebook["Notebook<br>try ideas on a small sample"]
     code["Training code in Git<br>pull request, checked by CI"]
-    job["Training job in the train container<br>in the cloud: GPU machines, checkpoints (design)"]
+    job["Training job in the train container<br>in the cloud: GPU machines (design)"]
     runs["Runs side by side<br>each with its evaluation"]
     candidate["Candidate<br>passed the checks"]
     release["Release<br>selected in a reviewed pull request"]
     analysis["Dev's analysis step<br>reads the release, records its digest"]
 
-    notebook --> code
+    notebook -.->|a person moves it to code| code
     code -.->|a person starts it| job
     job --> runs
     runs -.->|a person picks one| candidate
@@ -178,6 +178,11 @@ flowchart TD
 
 ### A model has four states, and its file says which one
 
+- **The handoff:** One JSON file per version, written by `make publish`. It holds the
+  release `version`, the `artifact` location (a path relative to the model store), the
+  expected digest `sha256`, what the model takes as `input` and gives as `output`, and the
+  `evaluation` results. `models/production.env` holds the version, the path and the digest
+  of the release that production uses.
 - **Decision:** A model is in one of four states, and the place of its file says which:
 
   | State | Meaning | Where |
@@ -193,19 +198,16 @@ flowchart TD
   runs the checks, so a model that fails never becomes a candidate.
 - **Alternative:** One folder and a `status` field inside each file.
 - **Trade-off:** Two folders to look in.
-- **Later:** In production the runs go to the shared store too, so people can pass a model to
-  each other and try it. The states also say what is safe to delete: runs expire by
-  themselves, an unused candidate can be removed, a release is kept for rollback.
-  And because the releases are a clear list, a nightly or weekly job can run longer quality
-  checks on every one of them.
+- **Later:** The states also say what is safe to delete: runs expire by themselves, an
+  unused candidate can be removed, a release is kept for rollback.
 
 ### The gate: cheap things are computed again, expensive things are trusted
 
 - **Decision:** Before a model is used, the gate computes the digest of the file again, loads
   it with the supplied loader and checks the shape of its predictions. It does not compute
   the score again: it reads the score that was recorded at training time.
-- **Why:** The first three checks take less than a second, also for a big model. An evaluation
-  on a real model takes minutes or hours on a GPU, so it runs once, in the training job.
+- **Why:** The first three checks take seconds, also for a big model. An evaluation on a
+  real model takes minutes or hours on a GPU, so it runs once, in the training job.
   The gate does not protect against an attacker. It catches honest mistakes: a file that was copied
   wrongly, or a score that belongs to an earlier run.
 - **Alternative:** Compute the score again in the gate. For the toy model that costs almost
@@ -218,8 +220,8 @@ flowchart TD
 - **Decision:** `make promote VERSION=v1` runs the gate. Only if it passes, it writes
   `models/production.env` and moves the version file to `releases`. A person commits the two
   changes and opens a pull request. Rollback is the same command with an earlier release.
-- **Why:** The task says publication must not select a model for production by itself.
-  Here publishing and promoting are two commands, and the pull request is the approval.
+- **Why:** A new model must not reach production without a person's review. So publishing
+  and promoting are two commands, and the pull request is the approval.
   The history of the pointer file in Git shows every version production used, and when.
 - **Alternative:** Keep the pointer inside the model store, next to the models.
 - **Trade-off:** Git can name a model that a machine does not have. That machine downloads it
@@ -246,12 +248,10 @@ flowchart TD
   `make download` needs `gh`, the GitHub CLI, on the machine. When it is missing or not logged
   in, the command says so and explains how to get the files by hand.
 - **Who can change a published model?** The repository has release immutability on, so the
-  files of a release cannot be replaced, added or deleted after it is published (tested).
-  `model-v1` is the exception: it was published before the setting. The upload has no
-  `make` target. Limit: a person with write access can still create or delete a whole
-  release by hand; in production only the identity of CI writes to the storage. A wrong
-  file is still caught: the gate checks the digest before a promotion and on every download,
-  before the file enters the store, and the analysis checks it again before it runs.
+  files of a published release cannot be replaced, added or deleted. Limit: a person with
+  write access can still create or delete a whole release by hand. A wrong file is still
+  caught: the gate checks the digest before a promotion and on every download, and
+  `make analysis MODEL=...` checks it again before it runs.
 - **Is this a vendor-only registry?** No. The training, the handoff tool and the analysis only
   read and write files in a folder. The whole flow runs on one machine without GitHub.
   `gh` is called in one Makefile target and in two CI steps, and nowhere else.
@@ -278,7 +278,7 @@ the model is plain JSON, and the code talks to a folder and not to a service.
   | Training | `examples/model_lifecycle/**` | - | runs |
   | Model-only publication | `models/candidates/**` | - | runs |
   | Promotion | `models/releases/**`, `models/production.env` | runs | runs |
-  | Shared | `Dockerfile`, `.dockerignore`, `compose.yaml`, `Makefile`, `requirements.lock`, `scripts/handoff.py`, `tests/test_model_lifecycle.py` | runs | runs |
+  | Shared | `Dockerfile`, `.dockerignore`, `compose.yaml`, `Makefile`, `requirements.lock`, `scripts/handoff.py` | runs | runs |
   | Terraform storage (next stage, not built yet) | `infra/**` | will run | - |
 
   This table is read from the `paths` lists of the two workflow files. Each workflow also
@@ -287,8 +287,9 @@ the model is plain JSON, and the code talks to a folder and not to a service.
   A promotion changes what Dev runs, so Dev's checks run on it too.
 - **Alternative:** One workflow that looks at the changed files and skips jobs.
 - **Trade-off:** The lists are written by hand. A new shared file must be added to both.
-  `ci-core-dev` lists `scripts/**` and `tests/**` whole, so a change to the Data/ML test file
-  also starts Dev's workflow. That costs minutes and skips nothing.
+  `ci-core-dev` lists `scripts/**` and `tests/**` whole, so a change to the Data/ML test file,
+  `tests/test_model_lifecycle.py`, also starts Dev's workflow. That costs minutes and skips
+  nothing.
 
 **Shared scripts, dependencies and configuration**
 
@@ -312,7 +313,7 @@ the model is plain JSON, and the code talks to a folder and not to a service.
 - **Why:** A flag is visible in the command and in the log of the run. An environment variable
   that was set an hour ago in the same shell changes the result without a sign.
 - **Alternative:** `MODEL_PATH` in the environment, which was my first plan.
-- **Trade-off:** One small change in `scripts/run_local.py`, which is shared code: two flags.
+- **Trade-off:** A change in `scripts/run_local.py`, which is shared code: two flags.
 
 ### A fix in Dev's code goes through Dev
 
@@ -345,18 +346,9 @@ the model is plain JSON, and the code talks to a folder and not to a service.
 - Training that runs apart from CI, as described above. Design only.
 - `make publish` does not look in the shared store. If a version name is used there and not
   in this checkout, the upload in CI fails, after the training already ran.
-- `model-v1` was published before release immutability was turned on, so it is not locked.
-  `model-v2`, the release in production now, is locked.
-- Nothing stops a person with write access from creating a release by hand. A tag rule for
-  `model-*` is not possible here: in a personal repository GitHub does not let the CI
-  identity pass such a rule. The `main` branch is protected: a change enters only through
-  a pull request.
-- Required status checks on `main`. Both workflows start by path, and a required check that
-  does not start would block the pull request. It needs one job that always runs.
-- A lock for two downloads of the same version at the same moment into one store.
-  The worst case is a missing version, never a wrong model.
+- Nothing stops a person with write access from creating a release by hand. In a personal
+  repository GitHub does not let the CI identity pass a tag rule, so there is none.
 - No experiment tracker. Runs are compared by their `evaluation.json` files.
-- The service images are not pushed to a registry.
 
 ### An issue I met and how I checked the fix
 

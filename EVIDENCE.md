@@ -690,10 +690,10 @@ flow through CI/CD on GitHub, with a real pull request or run for every step.
 
 ### Part A: the handoff on one machine
 
-Date: 2026-12-01. Machine: WSL 2. A fresh clone of `main` at commit `cea81e1`, in a new folder, with a new
-Compose project and empty volumes. Lines that only show a command being built or started, and the lines
-that each analysis step prints per image, are cut and marked with `[...]`. Before these commands:
-`make up` and `make fixtures`. Production named `v2` when the run started.
+- Date: 2026-12-01. Machine: WSL 2.
+- A fresh clone of `main` at commit `cea81e1`, in a new folder, with empty volumes.
+- Before these commands: `make up` and `make fixtures`. Production named `v2`.
+- `[...]` marks cut lines: a command being built or started, and what each step prints per image.
 
 #### 1. Train and evaluate: the benchmark
 
@@ -741,7 +741,7 @@ exit code: 0
 
 This file is the handoff: the version, where the artifact is, its digest, what goes in and out, and the
 evaluation. Before it is written, the tool loads the model with the supplied `load_model` and predicts
-with the supplied `predict`. Publishing selected nothing: the pointer still named `v2`.
+with the supplied `predict`. Publishing selected nothing: step 4 shows the pointer still on `v2`.
 
 #### 3. Rejected handoff: the score is over the limit
 
@@ -842,7 +842,9 @@ docker compose exec -T postgres psql -U starter -d experiments -c "SELECT experi
 ```
 
 The analysis ran with the selected model, chosen by a flag, and its digest is in all five result rows.
-All versions here have the same digest, because they come from the same training code and data. The
+All versions here have the same digest, because they come from the same training code and data. So the
+line `model: /model-store/v3/model.json` is what shows that `v3` was selected, and the digest line
+shows that the file matched Git. The
 image step is a mock: it records the digest of the model and does not use its weights, so this shows
 selection and not accuracy.
 
@@ -857,7 +859,7 @@ Every step has a real run or pull request in this repository.
 |---|---|---|---|
 | 1. Train, publish, upload a candidate | a person, with the button | job `train` of `ci-data-ml` | [run 46521701094](https://github.com/ItamarShalev/devops-assignment-teracyte/actions/runs/46521701094) |
 | 2. Propose the candidate | a person: a pull request with `models/candidates/v2.json` | `ci-data-ml` only | pull request 14, [run](https://github.com/ItamarShalev/devops-assignment-teracyte/actions/runs/46521930752) |
-| 3. Promote | a person: `make promote VERSION=v2`, then a pull request | both workflows | pull request 17, [data-ml](https://github.com/ItamarShalev/devops-assignment-teracyte/actions/runs/46523309524), [core-dev](https://github.com/ItamarShalev/devops-assignment-teracyte/actions/runs/46523309713) |
+| 3. Promote | a person: `make download VERSION=v2`, `make promote VERSION=v2`, then a pull request | both workflows | pull request 17, [data-ml](https://github.com/ItamarShalev/devops-assignment-teracyte/actions/runs/46523309524), [core-dev](https://github.com/ItamarShalev/devops-assignment-teracyte/actions/runs/46523309713) |
 | 4. Mark the release | the merge of step 3 | job `release` of `ci-data-ml` | [run 46523956972](https://github.com/ItamarShalev/devops-assignment-teracyte/actions/runs/46523956972) |
 
 #### Step 1: the `train` job
