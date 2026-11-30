@@ -166,6 +166,8 @@ jobs:
     # After a promotion is merged, the shared model store says the same as Git:
     # the version in the production pointer is a full release.
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    # Only after the checks passed: the release was downloaded and matched its digest.
+    needs: checks
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
