@@ -1,4 +1,6 @@
 # Shared by the application services: one image, the same addresses, the same data volume.
+# Each of the three services also has a memory limit of about twice its measured peak
+# and one CPU. How the numbers were measured is in EVIDENCE.md.
 x-app: &app
   build:
     context: .
@@ -31,9 +33,15 @@ services:
       interval: 5s
       timeout: 3s
       retries: 20
+    # Measured peak: about 110 MB, after serving requests.
+    deploy:
+      resources:
+        limits: {cpus: "1", memory: 256M}
   worker:
     <<: *app
-    command: ["python", "-m", "celery", "-A", "services.api.tasks.celery_app", "worker", "--loglevel=INFO"]
+    # Celery starts one process per CPU core by default: 24 processes and 1 GB on a 24-core
+    # machine, for a small export task. Two processes use 140 MB on any machine.
+    command: ["python", "-m", "celery", "-A", "services.api.tasks.celery_app", "worker", "--loglevel=INFO", "--concurrency=2"]
     depends_on:
       postgres: {condition: service_healthy}
       redis: {condition: service_healthy}
@@ -43,6 +51,11 @@ services:
       interval: 10s
       timeout: 8s
       retries: 10
+    # Measured peak: about 210 MB. That is the two processes (140 MB) plus the health check,
+    # which starts one more Python process every 10 seconds.
+    deploy:
+      resources:
+        limits: {cpus: "1", memory: 512M}
   analysis:
     <<: *app
     # A one-shot job: "docker compose up" skips it, "docker compose run analysis" starts it.
@@ -50,6 +63,11 @@ services:
     depends_on:
       postgres: {condition: service_healthy}
       mongo: {condition: service_healthy}
+    # Measured for five images: peak about 155 MB. One run takes 12 to 14 seconds with 1, 2 or 4 CPUs.
+    # The steps run one after the other, so more CPUs do not help.
+    deploy:
+      resources:
+        limits: {cpus: "1", memory: 512M}
   postgres:
     image: postgres:16-alpine
     environment:
