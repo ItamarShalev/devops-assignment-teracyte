@@ -30,6 +30,9 @@ help: ## List the commands
 
 # ---- Images and unit tests ----
 
+# Rule: every target that runs code builds its image first. With the Docker cache that costs
+# less than a second when nothing changed, and old code can never run by mistake.
+
 .PHONY: build build-dev build-ml test test-dev test-ml
 build: build-dev build-ml ## Build both images
 
@@ -72,10 +75,10 @@ up: ## Start the databases, the API and the worker, and wait until all are healt
 down: ## Stop everything. The data volume is kept
 	$(COMPOSE) --profile jobs down
 
-fixtures: ## Generate the five test images and the mock model, inside a container
+fixtures: build-dev ## Generate the five test images and the mock model, inside a container
 	$(IN_ANALYSIS) python -m scripts.generate_mock_data
 
-analysis: ## Run the analysis once. EXPERIMENT=<id> names the run
+analysis: build-dev ## Run the analysis once. EXPERIMENT=<id> names the run
 	$(IN_ANALYSIS) python -m scripts.run_local --experiment-id $(EXPERIMENT)
 
 smoke: ## Check the API results and a Celery export for EXPERIMENT
@@ -96,32 +99,34 @@ smoke: ## Check the API results and a Celery export for EXPERIMENT
 # ---- Verify an experiment ----
 
 .PHONY: verify verify-fail verify-timeout
-verify: ## Run one analysis and verify its results in PostgreSQL and MongoDB
+verify: build-dev ## Run one analysis and verify its results in PostgreSQL and MongoDB
 	$(IN_ANALYSIS) python -m tests.e2e_verify
 
-verify-fail: ## Prove the check can fail: a wrong expected digest must give exit code 1
+verify-fail: build-dev ## Prove the check can fail: a wrong expected digest must give exit code 1
 	$(IN_ANALYSIS) python -m tests.e2e_verify --expected-sha256 $(WRONG_SHA256); \
 	code=$$?; echo "exit code: $$code"; test $$code -eq 1
 
-verify-timeout: ## Prove the time limit works: a one-second limit must give exit code 3
+verify-timeout: build-dev ## Prove the time limit works: a one-second limit must give exit code 3
 	$(IN_ANALYSIS) python -m tests.e2e_verify --timeout 1; \
 	code=$$?; echo "exit code: $$code"; test $$code -eq 3
 
 # ---- Model handoff ----
 
 # Runs the handoff tool in the train image. Only that image can write to the model store.
-HANDOFF := $(COMPOSE) run --rm --build train python -m scripts.handoff
+# The image is built by "build-ml", as a separate command. If the same command built and ran,
+# the build log would go to standard output and into the saved JSON.
+HANDOFF := $(COMPOSE) run --rm train python -m scripts.handoff
 CANDIDATE := models/candidates/$(VERSION).json
 
 .PHONY: train publish
 # RUN names one training run. It has no default, so two runs never overwrite each other
 # by accident, and "publish" always says which run it takes.
-train: ## Train and evaluate the toy model as RUN, into the model store
+train: build-ml ## Train and evaluate the toy model as RUN, into the model store
 	@test -n "$(RUN)" || { echo "usage: make train RUN=exp-1"; exit 1; }
-	$(COMPOSE) run --rm --build train \
+	$(COMPOSE) run --rm train \
 		python -m examples.model_lifecycle.train --output-dir /model-store/_runs/$(RUN)
 
-publish: ## Publish the model of RUN as VERSION, and write its metadata to models/candidates/
+publish: build-ml ## Publish the model of RUN as VERSION, with its metadata in models/candidates/
 	@test -n "$(VERSION)" && test -n "$(RUN)" \
 		|| { echo "usage: make publish VERSION=v1 RUN=exp-1"; exit 1; }
 	mkdir -p models/candidates
