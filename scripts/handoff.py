@@ -142,10 +142,14 @@ class Publish(Command):
         for name in FILES:
             if not (source / name).is_file():
                 raise HandoffError(f"{name} is missing in {source}: run the training first")
-        evaluation: dict = json.loads((source / "evaluation.json").read_text())
+        try:
+            evaluation: dict = json.loads((source / "evaluation.json").read_text())
+            test_mse: float = evaluation["test_mse"]
+        except (ValueError, KeyError, TypeError) as error:
+            raise HandoffError(f"{source}/evaluation.json is not valid: {error!r}") from error
 
         # A model that fails the checks never becomes a candidate.
-        self.check_model(source / "model.json", evaluation["test_mse"], max_mse)
+        self.check_model(source / "model.json", test_mse, max_mse)
 
         target: Path = STORE / version
         source_sha256: str = self.sha256_of_file(source / "model.json")
@@ -195,19 +199,24 @@ class Gate(Command):
     def gate(self, version: str, max_mse: float) -> dict:
         """Check the digest, then the model itself. Raise HandoffError at the first failure."""
         self.check_name(version)
-        metadata: dict = json.loads(self.find_version(version).read_text())
-        artifact: Path = STORE / metadata["artifact"]
+        version_file: Path = self.find_version(version)
+        try:
+            metadata: dict = json.loads(version_file.read_text())
+            recorded_sha256: str = metadata["sha256"]
+            test_mse: float = metadata["evaluation"]["test_mse"]
+            artifact: Path = STORE / metadata["artifact"]
+        except (ValueError, KeyError, TypeError) as error:
+            raise HandoffError(f"{version_file} is not a valid version file: {error!r}") from error
         if not artifact.is_file():
             raise HandoffError(f"{artifact} is not in the model store")
 
         # Cheap, so computed again: the file is the one that was published.
         actual_sha256: str = self.sha256_of_file(artifact)
-        if actual_sha256 != metadata["sha256"]:
+        if actual_sha256 != recorded_sha256:
             raise HandoffError(
-                f"digest mismatch: the metadata says {metadata['sha256']}, "
+                f"digest mismatch: the metadata says {recorded_sha256}, "
                 f"the file is {actual_sha256}"
             )
-        test_mse: float = metadata["evaluation"]["test_mse"]
         self.check_model(artifact, test_mse, max_mse)
         return {
             "version": version,
