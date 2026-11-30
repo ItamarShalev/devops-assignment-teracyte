@@ -13,15 +13,15 @@ make fixtures        # generate the five test images and the mock model, inside 
 make analysis        # run one analysis; the exit code is nonzero if any step fails
 make smoke           # show the API results and queue a Celery export that writes a report
 make verify          # run one analysis and check its results in PostgreSQL and MongoDB
-make verify-fail     # the same check with a wrong expected digest; it must fail
-make verify-timeout  # the same check with a one-second limit; it must stop the analysis
+make verify-fail     # a wrong expected digest; the target passes only when the check fails
+make verify-timeout  # a one-second limit; the target passes only when the analysis is stopped
 make down            # stop everything; the data volume is kept
 ```
 
 - `make analysis EXPERIMENT=<id>` names the run (default `demo-local`). `make smoke` reads the same variable.
 - `API_PORT=<port>` moves the API to another host port (default `8000`). Pass it to `make up` and to `make smoke`.
 - The verifier exits with 0 when all checks pass, 1 when a check fails, 2 when the analysis fails
-  and 3 on timeout (180 seconds by default). Through `make`, any failure is a nonzero exit code.
+  or the results cannot be read, and 3 on timeout (180 seconds by default). Through `make`, any failure is a nonzero exit code.
 - `make test` runs the unit tests of both teams inside their images.
 - `make lock` writes `requirements.lock` again. Run it after changing a requirement file.
 - `docker compose --profile jobs down --volumes` also deletes the generated data.

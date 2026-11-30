@@ -21,7 +21,7 @@ WRONG_SHA256 := 0000000000000000000000000000000000000000000000000000000000000000
 .PHONY: help build build-dev build-ml test test-dev test-ml up down fixtures analysis smoke lock lock-check verify verify-fail verify-timeout
 
 help: ## List the commands
-	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "%-12s %s\n", $$1, $$2}'
+	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "%-15s %s\n", $$1, $$2}'
 
 build-dev: ## Build Dev's image: API, worker, analysis
 	docker build --target runtime --tag $(RUNTIME_IMAGE) .
