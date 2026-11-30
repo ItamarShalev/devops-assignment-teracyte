@@ -3,9 +3,14 @@
 
 RUNTIME_IMAGE ?= teracyte-runtime
 TRAIN_IMAGE   ?= teracyte-train
+# The experiment that "analysis" writes and "smoke" reads.
+EXPERIMENT ?= demo-local
+COMPOSE := docker compose
+# One-shot commands run in the analysis service: same image, same data volume.
+RUN := $(COMPOSE) run --rm analysis
 
 # These names are commands, not files that make should look for.
-.PHONY: help build build-dev build-train test test-dev test-ml
+.PHONY: help build build-dev build-ml test test-dev test-ml up down fixtures analysis smoke
 
 help: ## List the commands
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "%-12s %s\n", $$1, $$2}'
@@ -25,3 +30,30 @@ test-ml: build-ml ## Run the Data/ML tests inside the train image
 build: build-dev build-ml ## Build both images
 
 test: test-dev test-ml ## Run all tests
+
+up: ## Start the databases, the API and the worker, and wait until all are healthy
+	$(COMPOSE) up --detach --build --wait
+
+down: ## Stop everything. The data volume is kept
+	$(COMPOSE) --profile jobs down
+
+fixtures: ## Generate the five test images and the mock model, inside a container
+	$(RUN) python -m scripts.generate_mock_data
+
+analysis: ## Run the analysis once. EXPERIMENT=<id> names the run
+	$(RUN) python -m scripts.run_local --experiment-id $(EXPERIMENT)
+
+smoke: ## Check the API results and a Celery export for EXPERIMENT
+	curl --fail --silent http://127.0.0.1:8000/experiments/$(EXPERIMENT)/results
+	@echo
+	# Remove an old report first, so the file found below was written by this export.
+	$(COMPOSE) exec -T worker rm -f data/objects/reports/$(EXPERIMENT).json
+	curl --fail --silent -X POST http://127.0.0.1:8000/experiments/$(EXPERIMENT)/exports
+	@echo
+	# Poll for the report, up to 30 seconds.
+	for attempt in $$(seq 1 30); do \
+		$(COMPOSE) exec -T worker test -s data/objects/reports/$(EXPERIMENT).json && break; \
+		sleep 1; \
+	done
+	$(COMPOSE) exec -T worker test -s data/objects/reports/$(EXPERIMENT).json
+	$(COMPOSE) logs --tail 3 worker
