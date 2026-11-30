@@ -90,6 +90,22 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
 
+      # Useful logs of this job: the evaluation of the smoke run, kept also after a failure.
+      - name: Collect the evaluation of the smoke run
+        if: always()
+        run: |
+          mkdir -p data/trained
+          docker compose run --rm train \
+            cat "/model-store/_runs/smoke-${{ github.sha }}/evaluation.json" \
+            > data/trained/evaluation.json || true
+
+      - name: Keep the evaluation of the smoke run
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: smoke-run
+          path: data/trained/
+
   train:
     # The real training. It starts only when a person asks for it.
     if: github.event_name == 'workflow_dispatch'
@@ -124,12 +140,27 @@ jobs:
       - name: Upload the candidate to the shared model store
         run: make upload VERSION="$VERSION_NAME"
 
-      # A person downloads the file and opens a pull request with it.
-      - name: Keep the candidate file
+      # The task asks to retain useful logs. For a training run that is the model, its
+      # evaluation and the candidate file. They are kept also when a step above failed.
+      # data/ is ignored by Git, so a model file can never be committed from here.
+      - name: Collect the model and its evaluation
+        if: always()
+        run: |
+          mkdir -p data/trained
+          for file in model.json evaluation.json; do
+            docker compose run --rm train cat "/model-store/_runs/$RUN_NAME/$file" \
+              > "data/trained/$file" || true
+          done
+
+      # A person downloads the candidate file and opens a pull request with it.
+      - name: Keep the candidate file, the model and its evaluation
+        if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: candidate
-          path: models/candidates/
+          path: |
+            models/candidates/
+            data/trained/
 
   release:
     # After a promotion is merged, the shared model store says the same as Git:
