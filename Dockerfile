@@ -1,12 +1,14 @@
 # One image definition for both teams.
 # Dev builds the target "runtime", Data/ML builds the target "train".
-ARG PYTHON_VERSION=3.14
+
+# Both base images are pinned by digest: a tag can be moved to other content, a digest cannot.
+# The tag stays in the line for the reader. Dependabot updates tag and digest together.
 
 # uv is only the installer. It is copied in as one binary from its official image.
-FROM ghcr.io/astral-sh/uv:0.13.10 AS uv
+FROM ghcr.io/astral-sh/uv:0.13.10@sha256:a3ea1357342c1a4bf9a0c53a3deb1b55379aefa037338d8113d5771efa01774f AS uv
 
 # --- base: Python, the libraries, a non-root user. Shared by both targets. ---
-FROM python:${PYTHON_VERSION}-slim AS base
+FROM python:3.14-slim@sha256:f57c4c23b985d95deea5bc5249e2f9c8a512b4cc9d5d3fd31900cbd2f5f0a604 AS base
 COPY --from=uv /uv /usr/local/bin/uv
 
 
