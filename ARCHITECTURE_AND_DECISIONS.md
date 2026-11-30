@@ -22,7 +22,7 @@ The document grows with the stages. Evidence for every claim is in [EVIDENCE.md]
 - **Also:** The image runs as a normal user `app` (uid 10001), not as root, because nothing in it
   needs root. The two data folders belong to that user, so a new Docker volume is writable.
 - **Also:** The images install from `requirements.lock`, one exact version per library, written by
-  `make lock` from Dev's requirement files. The CI fails if the lock is out of date. The lock has no
+  `make lock` from Dev's requirement files. The Dev workflow fails if the lock is out of date. The lock has no
   hashes, and nothing updates the versions automatically.
 - **Why uv:** It installs faster than `pip`, it reads the same requirement files, and it also
   writes the lock file, so one tool does both jobs. Later it can manage the versions in development

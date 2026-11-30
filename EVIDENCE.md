@@ -168,6 +168,7 @@ Lines that only report container state are cut and marked with `[...]`.
 
 ```bash
 git clone git@github.com:ItamarShalev/devops-assignment-teracyte.git devops-assignment-teracyte-clean
+cd devops-assignment-teracyte-clean
 ```
 
 ```bash
@@ -458,7 +459,7 @@ exit code: 2
 ```
 
 The traceback is cut. The runner stopped at the first failing step and returned 1. `make` reports that as
-`Error 1` and itself exits with 2. Both are nonzero, so a script or a CI step stops here.
+`Error 1` and itself exits with 2. Both are nonzero, so a CI step that runs `make analysis` fails.
 
 ### Shutdown
 
@@ -472,6 +473,8 @@ docker compose --profile jobs down
  Network devops-assignment-teracyte-clean_default Removing
  Network devops-assignment-teracyte-clean_default Removed
 ```
+
+The clone and its data volume were deleted after this run.
 
 ### The same commands in CI
 
