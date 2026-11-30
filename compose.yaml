@@ -78,6 +78,8 @@ services:
     volumes:
       # Only this service can write to the model store.
       - model-store:/model-store
+      # The candidate files from Git, read-only: the gate reads them and cannot change them.
+      - ./models:/app/models:ro
   postgres:
     image: postgres:16-alpine
     environment:
