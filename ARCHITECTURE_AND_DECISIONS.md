@@ -136,8 +136,9 @@ The document grows with the stages. Evidence for every claim is in [EVIDENCE.md]
 
 ### A plain script with its own exit codes
 
-- **Decision:** The verifier is a plain Python script. It exits with 1 for a wrong result, 2 when
-  the analysis fails or the results cannot be read, and 3 on timeout.
+- **Decision:** The verifier is a plain Python script. It exits with 1 for a wrong result, 3 on
+  timeout, and 2 when the check could not be done: the fixtures are missing, the analysis
+  fails, the results cannot be read, or the verifier itself crashes.
 - **Why:** Each failure needs a different action, so one code for all would hide which one happened.
 - **Alternative:** A pytest test: nicer reports, but every failed test gives the same exit code, 1.
 - **Not done:** Runs leave their rows and files behind. The metric check tests only the range.
