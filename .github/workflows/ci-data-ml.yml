@@ -7,10 +7,9 @@ on:
     paths: &ml-paths
       - "examples/model_lifecycle/**"
       - "tests/test_model_lifecycle.py"
-      - "requirements-local.txt"
-      # The train image installs these too, through requirements-local.txt.
-      - "services/api/requirements.txt"
-      - "pipelines/steps/*/requirements.txt"
+      # The image is built from the lock only. The Dev workflow checks that the lock
+      # still matches the requirement files.
+      - "requirements.lock"
       - "Dockerfile"
       - ".dockerignore"
       - "Makefile"
