@@ -3,6 +3,7 @@
 
 RUNTIME_IMAGE ?= teracyte-runtime
 TRAIN_IMAGE   ?= teracyte-train
+TOOLS_IMAGE   ?= teracyte-tools
 # The experiment that "analysis" writes and "smoke" reads.
 EXPERIMENT ?= demo-local
 # The host port of the API. Compose reads the same variable, so it is exported.
@@ -31,11 +32,13 @@ test-dev: build-dev ## Run Dev's tests inside the runtime image
 test-ml: build-ml ## Run the Data/ML tests inside the train image
 	docker run --rm $(TRAIN_IMAGE) python -m pytest -q -p no:cacheprovider tests/test_model_lifecycle.py
 
-lock: build-dev ## Write requirements.lock: the exact versions that both images install
-	# uv and Python come from our own image, so the versions fit the Python that runs them.
+lock: ## Write requirements.lock: the exact versions that both images install
+	# The "tools" stage has only Python and uv, the same ones the images use.
+	# It copies no project files, so this works even when the lock is missing.
+	docker build --target tools --tag $(TOOLS_IMAGE) .
 	# An existing lock is kept: only what the requirement files changed is resolved again.
 	docker run --rm --user $$(id -u):$$(id -g) --env HOME=/tmp \
-		--volume "$(CURDIR)":/src --workdir /src $(RUNTIME_IMAGE) \
+		--volume "$(CURDIR)":/src --workdir /src $(TOOLS_IMAGE) \
 		uv pip compile --no-cache --quiet requirements-local.txt --output-file requirements.lock
 
 lock-check: lock ## Fail if requirements.lock no longer matches the requirement files
