@@ -1,6 +1,8 @@
 # Every command of the project is defined here, once.
 # People and CI run the same names. Run "make help" for the list.
 
+# ---- Settings. Each one can be changed from the command line: make smoke API_PORT=9000 ----
+
 RUNTIME_IMAGE ?= teracyte-runtime
 TRAIN_IMAGE   ?= teracyte-train
 TOOLS_IMAGE   ?= teracyte-tools
@@ -9,19 +11,27 @@ EXPERIMENT ?= demo-local
 # The host port of the API. Compose reads the same variable, so it is exported.
 API_PORT ?= 8000
 export API_PORT
+
 API_URL := http://127.0.0.1:$(API_PORT)
 COMPOSE := docker compose
 # One-shot commands run in the analysis service: same image, same data volume.
 RUN := $(COMPOSE) run --rm analysis
-
+PYTEST := python -m pytest -q -p no:cacheprovider
 # A digest that no real file has. "verify-fail" uses it as the expected value.
 WRONG_SHA256 := 0000000000000000000000000000000000000000000000000000000000000000
 
-# These names are commands, not files that make should look for.
-.PHONY: help build build-dev build-ml test test-dev test-ml up down fixtures analysis smoke lock lock-check verify verify-fail verify-timeout
+# ---- Help ----
 
+# The names below are commands, not files that make should look for.
+.PHONY: help
 help: ## List the commands
-	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "%-15s %s\n", $$1, $$2}'
+	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) \
+		| awk -F ':.*## ' '{printf "%-15s %s\n", $$1, $$2}'
+
+# ---- Images and unit tests ----
+
+.PHONY: build build-dev build-ml test test-dev test-ml
+build: build-dev build-ml ## Build both images
 
 build-dev: ## Build Dev's image: API, worker, analysis
 	docker build --target runtime --tag $(RUNTIME_IMAGE) .
@@ -29,12 +39,17 @@ build-dev: ## Build Dev's image: API, worker, analysis
 build-ml: ## Build Data/ML's image: training
 	docker build --target train --tag $(TRAIN_IMAGE) .
 
+test: test-dev test-ml ## Run all tests
+
 test-dev: build-dev ## Run Dev's tests inside the runtime image
-	docker run --rm $(RUNTIME_IMAGE) python -m pytest -q -p no:cacheprovider tests/test_starter.py tests/test_aggregation.py
+	docker run --rm $(RUNTIME_IMAGE) $(PYTEST) tests/test_starter.py tests/test_aggregation.py
 
 test-ml: build-ml ## Run the Data/ML tests inside the train image
-	docker run --rm $(TRAIN_IMAGE) python -m pytest -q -p no:cacheprovider tests/test_model_lifecycle.py
+	docker run --rm $(TRAIN_IMAGE) $(PYTEST) tests/test_model_lifecycle.py
 
+# ---- Dependencies ----
+
+.PHONY: lock lock-check
 lock: ## Write requirements.lock: the exact versions that both images install
 	# The "tools" stage has only Python and uv, the same ones the images use.
 	# It copies no project files, so this works even when the lock is missing.
@@ -42,15 +57,15 @@ lock: ## Write requirements.lock: the exact versions that both images install
 	# An existing lock is kept: only what the requirement files changed is resolved again.
 	docker run --rm --user $$(id -u):$$(id -g) --env HOME=/tmp \
 		--volume "$(CURDIR)":/src --workdir /src $(TOOLS_IMAGE) \
-		uv pip compile --no-cache --quiet requirements-local.txt --output-file requirements.lock
+		uv pip compile --no-cache --quiet requirements-local.txt \
+		--output-file requirements.lock
 
 lock-check: lock ## Fail if requirements.lock no longer matches the requirement files
 	git diff --exit-code requirements.lock
 
-build: build-dev build-ml ## Build both images
+# ---- Run the services and one analysis ----
 
-test: test-dev test-ml ## Run all tests
-
+.PHONY: up down fixtures analysis smoke
 up: ## Start the databases, the API and the worker, and wait until all are healthy
 	$(COMPOSE) up --detach --build --wait
 
@@ -78,6 +93,9 @@ smoke: ## Check the API results and a Celery export for EXPERIMENT
 	$(COMPOSE) exec -T worker test -s data/objects/reports/$(EXPERIMENT).json
 	$(COMPOSE) logs --tail 3 worker
 
+# ---- Verify an experiment ----
+
+.PHONY: verify verify-fail verify-timeout
 verify: ## Run one analysis and verify its results in PostgreSQL and MongoDB
 	$(RUN) python -m tests.e2e_verify
 
@@ -85,6 +103,6 @@ verify-fail: ## Prove the check can fail: a wrong expected digest must give exit
 	$(RUN) python -m tests.e2e_verify --expected-sha256 $(WRONG_SHA256); \
 	code=$$?; echo "exit code: $$code"; test $$code -eq 1
 
-verify-timeout: ## Prove the time limit works: one second is too short, so it must give exit code 3
+verify-timeout: ## Prove the time limit works: a one-second limit must give exit code 3
 	$(RUN) python -m tests.e2e_verify --timeout 1; \
 	code=$$?; echo "exit code: $$code"; test $$code -eq 3
