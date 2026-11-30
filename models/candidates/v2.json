@@ -1,0 +1,17 @@
+{
+  "version": "v2",
+  "run": "exp-2",
+  "artifact": "v2/model.json",
+  "sha256": "40bfe02753cb2b202f626f9d672dc49be7f780d7b17542cb9b8986604d48b10f",
+  "format": "toy-linear-v1",
+  "input": "array of shape (n, 2), columns: feature_a, feature_b",
+  "output": "vector of shape (n,), one prediction per row",
+  "evaluation": {
+    "baseline_test_mse": 2.6468672472,
+    "dataset": "synthetic-linear-v1",
+    "seed": 2026,
+    "test_mse": 0.000111415,
+    "test_rows": 64,
+    "train_rows": 128
+  }
+}
