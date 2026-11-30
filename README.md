@@ -8,13 +8,14 @@ You need Docker with Compose, `make`, `curl` and `git`. Nothing else is installe
 Every command is a `make` target; `make help` lists them and `make -n <target>` prints what a target runs.
 
 ```bash
-make up           # build the image, start the databases, the API and the worker, wait until all are healthy
-make fixtures     # generate the five test images and the mock model, inside a container
-make analysis     # run one analysis; the exit code is nonzero if any step fails
-make smoke        # show the API results and queue a Celery export that writes a report
-make verify       # run one analysis and check its results in PostgreSQL and MongoDB
-make verify-fail  # the same check with a wrong expected digest; it must fail
-make down         # stop everything; the data volume is kept
+make up              # build the image, start the databases, the API and the worker, wait until all are healthy
+make fixtures        # generate the five test images and the mock model, inside a container
+make analysis        # run one analysis; the exit code is nonzero if any step fails
+make smoke           # show the API results and queue a Celery export that writes a report
+make verify          # run one analysis and check its results in PostgreSQL and MongoDB
+make verify-fail     # the same check with a wrong expected digest; it must fail
+make verify-timeout  # the same check with a one-second limit; it must stop the analysis
+make down            # stop everything; the data volume is kept
 ```
 
 - `make analysis EXPERIMENT=<id>` names the run (default `demo-local`). `make smoke` reads the same variable.

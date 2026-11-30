@@ -67,6 +67,10 @@ jobs:
       - name: Prove that the verification can fail
         run: make verify-fail
 
+      # The time limit must stop a run that is too slow.
+      - name: Prove that the time limit stops the analysis
+        run: make verify-timeout
+
       # Keep the service logs, also when a step above failed: that is when they are needed.
       - name: Collect the service logs
         if: always()
