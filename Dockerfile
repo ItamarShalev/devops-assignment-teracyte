@@ -62,7 +62,7 @@ CMD ["python", "-m", "scripts.run_local"]
 # --- train: Data/ML's image. The training example and the handoff tool, no API code. ---
 FROM base AS train
 COPY examples/ examples/
-# The handoff tool: publish, and later the gate and the promotion.
+# The handoff tool: publish, gate and promote.
 COPY scripts/__init__.py scripts/handoff.py scripts/
 COPY tests/test_model_lifecycle.py tests/
 # Default command: train and evaluate as the run "latest".

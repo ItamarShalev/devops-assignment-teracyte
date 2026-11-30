@@ -108,7 +108,8 @@ class Command(ABC):
             raise HandoffError(f"the model does not load or predict: {error}") from error
         if predictions.shape != (len(features),):
             raise HandoffError(f"wrong output shape: {predictions.shape}")
-        # Expensive in real life, so trusted: the score recorded when the model was trained.
+        # Expensive in real life, so trusted: the score that was recorded when the model was
+        # trained, and that people reviewed in Git with the version file.
         if test_mse > max_mse:
             raise HandoffError(f"test MSE {test_mse} is above the limit {max_mse}")
 
@@ -224,8 +225,8 @@ class Gate(Command):
         return (
             "Check that the file in the store has the digest recorded in Git, then repeat the "
             "checks of publishing. Use it before a promotion, and after a model was copied or "
-            "downloaded. Cheap checks are computed again; the score is trusted, because the "
-            "digest proves it is the same file."
+            "downloaded. Cheap checks are computed again; the score is the one recorded in Git "
+            "when the version was published, and it is trusted."
         )
 
 
