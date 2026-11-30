@@ -30,12 +30,18 @@ A person then commits them and opens a pull request. That review is the approval
 The model files are shared through GitHub Releases, under names such as `model-v1`.
 A candidate is a pre-release there, a release is a full release.
 
+Only CI writes to the shared store. The `train` job uploads a candidate, and the `release` job
+marks the production release after a promotion is merged. There is no `make` target for
+these two, so nobody uploads a model from a laptop by mistake. People only download:
+
 ```bash
-make upload VERSION=v1                # send a candidate or a release to the shared store
-make download VERSION=v1              # get it on another machine; the gate then checks it
+make download VERSION=v1              # get it on this machine; the gate then checks it
 make download VERSION=production      # the same, for the release that production uses
-make mark-release                     # after a promotion: the pre-release becomes a release
+make download VERSION=v1 FROM=<dir>   # the same, from files that were saved by hand
 ```
+
+`make download` uses `gh`, the GitHub CLI. If `gh` is missing, not logged in, or has no access,
+the command says which one, and how to get the files by hand.
 
 Everything works without the shared store on one machine. It is needed only to move a model
 to another machine, such as a CI runner.
@@ -65,7 +71,7 @@ flowchart TD
 
 | Step | Who starts it | What it proves |
 |---|---|---|
-| checks | every pull request | the training code still runs, and every candidate and the production release in the shared store still match Git |
+| checks | every pull request that touches Data/ML paths | the training code still runs, and every candidate and the production release in the shared store still match Git |
 | train | a person, by hand | this model passes the checks; it is uploaded as a candidate |
 | promote | a person, in a pull request | the file in the store is still that model |
 | release | CI, after the merge | the shared store marks the same release as Git |

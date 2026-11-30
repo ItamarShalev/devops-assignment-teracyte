@@ -32,7 +32,7 @@ WRONG_SHA256 := 0000000000000000000000000000000000000000000000000000000000000000
 # that uses one of these names.
 .PHONY: check-names
 check-names:
-	@for value in "$$VERSION" "$$RUN" "$$MODEL" "$$EXPERIMENT"; do \
+	@for value in "$$VERSION" "$$RUN" "$$MODEL" "$$EXPERIMENT" "$$WANTED"; do \
 		case "$$value" in \
 			*[!A-Za-z0-9._-]*|[!A-Za-z0-9]*) \
 				echo "invalid name: use only letters, digits, dot, dash and underscore"; \
@@ -184,39 +184,53 @@ promote: check-names build-ml ## Select VERSION for production, only if it passe
 # Any machine, also a CI runner that starts empty, gets a model from here by name.
 # The names start with "model-", so they do not mix with the tags of the code.
 # The store shows the state too: a candidate is a pre-release, a release is a full release.
-# In the cloud this is object storage; only these three targets change.
-.PHONY: upload download mark-release
-upload: check-names build-ml ## Upload VERSION to the shared model store (GitHub Releases)
-	@test -f "$(CANDIDATE)" || test -f "$(RELEASE)" \
-		|| { echo "$(VERSION) is not a candidate or a release: publish it first"; exit 1; }
-	# Only a file that still matches its digest is uploaded.
-	$(HANDOFF) gate --version $(VERSION) > /dev/null
-	dir=$$(mktemp -d); \
-	trap 'rm -rf "$$dir"' EXIT; \
-	for file in model.json evaluation.json; do \
-		$(COMPOSE) run --rm train cat /model-store/$(VERSION)/$$file > $$dir/$$file || exit 1; \
-	done; \
-	state=$$(test -f "$(CANDIDATE)" && echo --prerelease); \
-	gh release create model-$(VERSION) $$dir/model.json $$dir/evaluation.json $$state \
-		--title "Model $(VERSION)" --notes "Model version $(VERSION). Its details are in Git."
+# Only CI writes to the store: the upload and the release mark are steps of ci-data-ml.yml,
+# and there is no target for them here. People only download.
+# In the cloud this is object storage; only "fetch" and those CI steps change.
 
-mark-release: ## Mark the production release as a full release in the shared model store
-	version=$$(sed -n 's/^MODEL_VERSION=//p' $(POINTER)); \
-	gh release edit model-$$version --prerelease=false --latest
+# VERSION=production means the release named in the pointer file.
+PRODUCTION := $(shell sed -n 's/^MODEL_VERSION=//p' $(POINTER) 2>/dev/null)
+WANTED := $(if $(filter production,$(VERSION)),$(PRODUCTION),$(VERSION))
+# Exported so that "check-names" also checks a name that was read from the pointer file.
+export WANTED
+# Where "fetch" saves the files. data/ is ignored by Git and by the image build.
+FETCHED := data/downloads/$(WANTED)
 
-download: check-names build-ml ## Download VERSION, or VERSION=production, into the model store
-	@test -n "$(VERSION)" || { echo "usage: make download VERSION=v1 or VERSION=production"; exit 1; }
-	# "production" means the release named in the pointer file.
-	version=$(VERSION); \
-	if [ "$$version" = production ]; then \
-		version=$$(sed -n 's/^MODEL_VERSION=//p' $(POINTER)); \
-	fi; \
-	dir=$$(mktemp -d); \
-	trap 'rm -rf "$$dir"' EXIT; \
-	gh release download model-$$version --dir $$dir || exit 1; \
-	chmod -R a+rX $$dir; \
-	$(COMPOSE) run --rm --volume $$dir:/download:ro train \
-		sh -c "mkdir -p /model-store/$$version && cp /download/* /model-store/$$version/" \
-		|| exit 1; \
-	echo "downloaded $$version, now checking it against the digest in Git"; \
-	$(HANDOFF) gate --version $$version
+# Shown with a download error, so a person is never stuck without the GitHub CLI.
+define BY_HAND
+To get the files by hand: open the repository on GitHub, go to Releases, open model-$(WANTED)
+and save model.json and evaluation.json into one folder. Then run:
+  make download VERSION=$(WANTED) FROM=<that folder>
+endef
+export BY_HAND
+
+.PHONY: fetch download
+# A helper of "download". Each check has its own message: the tool, the login, the access,
+# and the version itself.
+fetch: check-names
+	@command -v gh > /dev/null \
+		|| { echo "gh, the GitHub CLI, is not installed."; echo "$$BY_HAND"; exit 1; }
+	@gh auth token > /dev/null 2>&1 \
+		|| { echo "gh is not logged in. Run: gh auth login"; echo "$$BY_HAND"; exit 1; }
+	# The error of gh itself stays on the screen: it tells access and network problems apart.
+	@gh repo view > /dev/null \
+		|| { echo "gh cannot read the repository. Ask for access."; echo "$$BY_HAND"; exit 1; }
+	@gh release view model-$(WANTED) > /dev/null \
+		|| { echo "gh did not find model-$(WANTED) in the shared model store."; exit 1; }
+	mkdir -p $(FETCHED)
+	gh release download model-$(WANTED) --dir $(FETCHED) --clobber
+
+download: check-names build-ml ## Get VERSION, or VERSION=production, into the model store
+	@test "$$VERSION" != production || test -f $(POINTER) \
+		|| { echo "no production release yet: $(POINTER) is missing"; exit 1; }
+	@test -n "$(WANTED)" \
+		|| { echo "usage: make download VERSION=v1 or VERSION=production"; exit 1; }
+	# FROM=<folder> uses files that were saved by hand, and skips GitHub.
+	@test -z "$$FROM" || { test -f "$$FROM/model.json" && test -f "$$FROM/evaluation.json"; } \
+		|| { echo "FROM must be a folder with model.json and evaluation.json"; exit 1; }
+	@test -n "$$FROM" || $(MAKE) --no-print-directory fetch
+	folder=$$(realpath "$${FROM:-$(FETCHED)}"); \
+	$(COMPOSE) run --rm --volume "$$folder":/download:ro train sh -c \
+		"mkdir -p /model-store/$(WANTED) && cp /download/*.json /model-store/$(WANTED)/"
+	# A downloaded file is trusted only after it matches the digest in Git.
+	$(HANDOFF) gate --version $(WANTED)

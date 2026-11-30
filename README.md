@@ -4,8 +4,17 @@
 
 This section is the submission's run guide. The assignment text starts below it.
 
-You need Docker with Compose, `make`, `curl` and `git`. Nothing else is installed on the host.
-Every command is a `make` target; `make help` lists them and `make -n <target>` prints what a target runs.
+You must have Docker with Compose, and `git`. Nothing else has to be installed on the host.
+
+These tools help, and are not a must:
+
+- `make` gives every command a short name. `make help` lists them, and `make -n <target>`
+  prints the plain commands of a target. For almost every target they also run without `make`.
+- `curl` is used by `make smoke` to call the API.
+- `gh`, the GitHub CLI, is used only by `make download`, to get a published model from the
+  shared model store. Without it, the same files can be saved by hand from the Releases page.
+  In production nobody downloads a model to a laptop: the analysis reads it from object
+  storage. If people need models there, they use the tool of that storage (on Azure, `az`).
 
 ```bash
 make up              # build the image, start the databases, the API and the worker, wait until all are healthy
@@ -26,6 +35,7 @@ make down            # stop everything; the data volume is kept
 - `make lock` writes `requirements.lock` again. Run it after changing a requirement file.
 - `docker compose --profile jobs down --volumes` also deletes the generated data.
 
+The commands that train, publish and promote a model are in [models/README.md](models/README.md).
 The real output of these commands is in [EVIDENCE.md](EVIDENCE.md).
 The reason behind each choice is in [ARCHITECTURE_AND_DECISIONS.md](ARCHITECTURE_AND_DECISIONS.md).
 
