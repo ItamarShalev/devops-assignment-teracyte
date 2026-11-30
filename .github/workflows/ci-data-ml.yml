@@ -34,8 +34,11 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check out the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # Nothing after the checkout talks to GitHub, so the token is not kept on disk.
           persist-credentials: false
-      - run: make test-ml
+
+      - name: Run the Data/ML tests in the train image
+        run: make test-ml
