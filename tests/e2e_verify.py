@@ -29,9 +29,10 @@ from pymongo.errors import PyMongoError
 ROOT: Path = Path(__file__).resolve().parents[1]
 # The five images the starter generates. The check wants exactly these.
 EXPECTED_IMAGE_IDS: list[str] = [f"image-{number:03d}" for number in range(1, 6)]
-# Where published models are mounted, and the two kinds of files in Git that describe them.
+# Where published models are mounted, and the files in Git that describe them.
 STORE: Path = Path("/model-store")
-RELEASES: Path = ROOT / "models" / "releases"
+# A version has one file: under releases if it was selected for production, else under candidates.
+VERSION_FOLDERS: tuple[Path, Path] = (ROOT / "models" / "releases", ROOT / "models" / "candidates")
 POINTER: Path = ROOT / "models" / "production.env"
 
 
@@ -45,14 +46,18 @@ def sha256_of_file(path: Path) -> str:
 
 
 def select_model(name: str) -> tuple[Path, str]:
-    """Return the path and the expected digest of a release. "production" reads the pointer."""
+    """Return the path and the expected digest of a version. "production" reads the pointer."""
     if name == "production":
         pointer: dict[str, str] = dict(
             line.split("=", 1) for line in POINTER.read_text().splitlines() if line
         )
         return STORE / pointer["MODEL_ARTIFACT"], pointer["MODEL_SHA256"]
-    release: dict = json.loads((RELEASES / f"{name}.json").read_text())
-    return STORE / release["artifact"], release["sha256"]
+    for folder in VERSION_FOLDERS:
+        version_file: Path = folder / f"{name}.json"
+        if version_file.is_file():
+            metadata: dict = json.loads(version_file.read_text())
+            return STORE / metadata["artifact"], metadata["sha256"]
+    raise FileNotFoundError(f"{name} is not a candidate or a release")
 
 
 def run_analysis(
@@ -148,7 +153,7 @@ def main() -> int:
     )
     parser.add_argument("--expected-sha256", help="default: computed from the model file")
     parser.add_argument(
-        "--model", help='a release such as v1, or "production"; default: the fixture model'
+        "--model", help='a version such as v1, or "production"; default: the fixture model'
     )
     args = parser.parse_args()
 

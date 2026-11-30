@@ -1,5 +1,11 @@
 """Model handoff between Data/ML and Dev: publish a model, check it, select it for production.
 
+A model goes through four states, and where its files are says which one it is in:
+  run         trained, not checked yet       the store only, under _runs/<run>
+  candidate   passed the checks, fit for use  models/candidates/<version>.json
+  release     selected for production         models/releases/<version>.json
+  production  the release that runs now       models/production.env names it
+
 Runs in the train image. The model store is a folder; MODEL_STORE says where it is.
 """
 
@@ -19,8 +25,9 @@ STORE: Path = Path(os.getenv("MODEL_STORE", "/model-store"))
 RUNS: Path = STORE / "_runs"
 # The two files that the supplied training code writes.
 FILES: tuple[str, str] = ("model.json", "evaluation.json")
-# The release files that are kept in Git: one per published version, promoted or not.
-RELEASES: Path = Path(os.getenv("MODEL_RELEASES", "models/releases"))
+# The version files that are kept in Git. A version has one file, in one of the two folders.
+CANDIDATES: Path = Path("models/candidates")
+RELEASES: Path = Path("models/releases")
 
 
 class HandoffError(Exception):
@@ -46,9 +53,12 @@ class Command(ABC):
         return re.sub(r"(?<!^)(?=[A-Z])", "_", type(self).__name__).lower()
 
     def add_arguments(self, parser: ArgumentParser) -> None:
-        """Add the flags of this command. Every command takes a version."""
+        """Add the flags of this command. Every command takes a version and a score limit."""
         # Every argument is a named flag, so a command line reads without knowing the order.
-        parser.add_argument("--version", required=True, help="the release name, like v1")
+        parser.add_argument("--version", required=True, help="the version name, like v1")
+        parser.add_argument(
+            "--max-mse", type=float, default=0.001, help="the highest test MSE that is accepted"
+        )
 
     @abstractmethod
     def run(self, args: Namespace) -> dict:
@@ -73,6 +83,35 @@ class Command(ABC):
                 digest.update(chunk)
         return digest.hexdigest()
 
+    @staticmethod
+    def find_version(version: str) -> Path:
+        """Return the file of a version: it is a candidate or a release, never both."""
+        for folder in (RELEASES, CANDIDATES):
+            path: Path = folder / f"{version}.json"
+            if path.is_file():
+                return path
+        raise HandoffError(f"version {version} is not a candidate or a release: publish it first")
+
+    @staticmethod
+    def check_model(artifact: Path, test_mse: float, max_mse: float) -> None:
+        """The checks that make a model fit for use. Raise HandoffError at the first that fails."""
+        # Cheap, so done every time: the supplied loader accepts the file,
+        # and it predicts in the agreed shape.
+        # Imported here because only the train image holds the training example.
+        from examples.model_lifecycle.train import load_model, make_dataset, predict
+
+        try:
+            model: dict = load_model(artifact)
+            _, _, features, _ = make_dataset()
+            predictions = predict(model, features)
+        except ValueError as error:
+            raise HandoffError(f"the model does not load or predict: {error}") from error
+        if predictions.shape != (len(features),):
+            raise HandoffError(f"wrong output shape: {predictions.shape}")
+        # Expensive in real life, so trusted: the score recorded when the model was trained.
+        if test_mse > max_mse:
+            raise HandoffError(f"test MSE {test_mse} is above the limit {max_mse}")
+
     @abstractmethod
     def short_help(self) -> str:
         """One line, shown in the list of commands."""
@@ -83,23 +122,30 @@ class Command(ABC):
 
 
 class Publish(Command):
-    """Copy the model of one training run to its own version folder."""
+    """Turn a training run into a candidate, if it passes the checks."""
 
     def add_arguments(self, parser: ArgumentParser) -> None:
         super().add_arguments(parser)
         parser.add_argument("--run", required=True, help="the training run to publish")
 
     def run(self, args: Namespace) -> dict:
-        return self.publish(args.version, args.run)
+        return self.publish(args.version, args.run, args.max_mse)
 
-    def publish(self, version: str, run: str) -> dict:
-        """Copy the files of one training run to the version folder and return the metadata."""
+    def publish(self, version: str, run: str, max_mse: float) -> dict:
+        """Check the model of one run, copy it to its version folder and return the metadata."""
         self.check_name(version)
         self.check_name(run)
+        if (RELEASES / f"{version}.json").is_file():
+            raise HandoffError(f"version {version} is already a release: use a new version")
         source: Path = RUNS / run
         for name in FILES:
             if not (source / name).is_file():
                 raise HandoffError(f"{name} is missing in {source}: run the training first")
+        evaluation: dict = json.loads((source / "evaluation.json").read_text())
+
+        # A model that fails the checks never becomes a candidate.
+        self.check_model(source / "model.json", evaluation["test_mse"], max_mse)
+
         target: Path = STORE / version
         source_sha256: str = self.sha256_of_file(source / "model.json")
         if target.exists():
@@ -123,69 +169,45 @@ class Publish(Command):
             "format": model["format"],
             "input": "array of shape (n, 2), columns: " + ", ".join(model["feature_names"]),
             "output": "vector of shape (n,), one prediction per row",
-            "evaluation": json.loads((target / "evaluation.json").read_text()),
+            "evaluation": evaluation,
         }
 
     def short_help(self) -> str:
-        return "publish the model of a training run as a version and print its metadata"
+        return "turn a training run into a candidate version, if it passes the checks"
 
     def help(self) -> str:
         return (
-            "Copy model.json and evaluation.json of one training run to a folder named after "
-            "the version, and print the handoff metadata as JSON. A version never changes: "
-            "publishing the same model again is fine, another model under the same version is "
-            "refused. Publishing does not select the model for production."
+            "Check the model of one training run: the supplied loader accepts it, it predicts in "
+            "the agreed shape and its recorded score is within the limit. Only then copy it to a "
+            "folder named after the version and print the handoff metadata as JSON. A version "
+            "never changes: the same model again is fine, another model under the same version "
+            "is refused. Publishing does not select the model for production."
         )
 
 
 class Gate(Command):
-    """Check a published version before Dev may use it."""
-
-    def add_arguments(self, parser: ArgumentParser) -> None:
-        super().add_arguments(parser)
-        parser.add_argument(
-            "--max-mse", type=float, default=0.001, help="the highest test MSE that is accepted"
-        )
+    """Check that the file in the store is still the version that was published."""
 
     def run(self, args: Namespace) -> dict:
         return self.gate(args.version, args.max_mse)
 
     def gate(self, version: str, max_mse: float) -> dict:
-        """Run the four checks. Raise HandoffError at the first one that fails."""
+        """Check the digest, then the model itself. Raise HandoffError at the first failure."""
         self.check_name(version)
-        release: Path = RELEASES / f"{version}.json"
-        if not release.is_file():
-            raise HandoffError(f"no release file {release}: publish the version first")
-        metadata: dict = json.loads(release.read_text())
+        metadata: dict = json.loads(self.find_version(version).read_text())
         artifact: Path = STORE / metadata["artifact"]
         if not artifact.is_file():
             raise HandoffError(f"{artifact} is not in the model store")
 
-        # 1. Cheap, so computed again: the file is the one that was published.
+        # Cheap, so computed again: the file is the one that was published.
         actual_sha256: str = self.sha256_of_file(artifact)
         if actual_sha256 != metadata["sha256"]:
             raise HandoffError(
                 f"digest mismatch: the metadata says {metadata['sha256']}, "
                 f"the file is {actual_sha256}"
             )
-
-        # 2 and 3. Cheap: the supplied loader accepts the file and it predicts in the agreed shape.
-        # Imported here because only the train image holds the training example.
-        from examples.model_lifecycle.train import load_model, make_dataset, predict
-
-        try:
-            model: dict = load_model(artifact)
-            _, _, features, _ = make_dataset()
-            predictions = predict(model, features)
-        except ValueError as error:
-            raise HandoffError(f"the model does not load or predict: {error}") from error
-        if predictions.shape != (len(features),):
-            raise HandoffError(f"wrong output shape: {predictions.shape}")
-
-        # 4. Expensive in real life, so trusted: the score recorded when the model was trained.
         test_mse: float = metadata["evaluation"]["test_mse"]
-        if test_mse > max_mse:
-            raise HandoffError(f"test MSE {test_mse} is above the limit {max_mse}")
+        self.check_model(artifact, test_mse, max_mse)
         return {
             "version": version,
             "gate": "passed",
@@ -196,14 +218,14 @@ class Gate(Command):
         }
 
     def short_help(self) -> str:
-        return "check a published version before it can be used"
+        return "check that a candidate or a release in the store is still what was published"
 
     def help(self) -> str:
         return (
-            "Check that the published file is the one in the metadata, that the supplied loader "
-            "accepts it, that it predicts in the agreed shape, and that the score recorded at "
-            "training time is within the limit. Cheap checks are computed again; the score is "
-            "trusted, because the digest proves it is the same file."
+            "Check that the file in the store has the digest recorded in Git, then repeat the "
+            "checks of publishing. Use it before a promotion, and after a model was copied or "
+            "downloaded. Cheap checks are computed again; the score is trusted, because the "
+            "digest proves it is the same file."
         )
 
 
@@ -230,12 +252,13 @@ class Promote(Gate):
         return (
             "Run the gate on the version. Only if it passes, return the production pointer: "
             "the version, the path of the model in the store and its digest. "
-            "A version that fails the gate is never selected."
+            "A version that fails the gate is never selected. The Makefile then moves the "
+            "version file from candidates to releases."
         )
 
 
 def main() -> None:
-    parser = ArgumentParser(description=__doc__)
+    parser = ArgumentParser(description=__doc__.split("\n\n")[0])
     subparsers = parser.add_subparsers(dest="command", required=True)
     # Every subclass of Command is a command: no list to keep up to date.
     for command in (command_class() for command_class in Command.registry):

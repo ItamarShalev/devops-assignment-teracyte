@@ -64,7 +64,7 @@ services:
       - data:/app/data
       # Published models, read-only: Dev's analysis reads a model and can never change one.
       - model-store:/model-store:ro
-      # The release files and the production pointer from Git, read-only.
+      # The version files and the production pointer from Git, read-only.
       - ./models:/app/models:ro
     depends_on:
       postgres: {condition: service_healthy}
@@ -84,7 +84,7 @@ services:
     volumes:
       # Only this service can write to the model store.
       - model-store:/model-store
-      # The release files from Git, read-only: the gate reads them and cannot change them.
+      # The version files from Git, read-only: the gate reads them and cannot change them.
       - ./models:/app/models:ro
   postgres:
     image: postgres:16-alpine

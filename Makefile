@@ -17,7 +17,7 @@ COMPOSE := docker compose
 # One-shot commands run in the analysis service: same image, same data volume.
 IN_ANALYSIS := $(COMPOSE) run --rm analysis
 PYTEST := python -m pytest -q -p no:cacheprovider
-# MODEL=production or MODEL=v1 makes the verifier use that release. Empty: Dev's fixture.
+# MODEL=production or MODEL=v1 makes the verifier use that version. Empty: Dev's fixture.
 MODEL_FLAG := $(if $(MODEL),--model $(MODEL))
 # A digest that no real file has. "verify-fail" uses it as the expected value.
 WRONG_SHA256 := 0000000000000000000000000000000000000000000000000000000000000000
@@ -118,9 +118,14 @@ verify-timeout: build-dev ## Prove the time limit works: a one-second limit must
 # The image is built by "build-ml", as a separate command. If the same command built and ran,
 # the build log would go to standard output and into the saved JSON.
 HANDOFF := $(COMPOSE) run --rm train python -m scripts.handoff
+# A version has one file in Git. Its folder says what it is:
+# candidates = passed the checks, releases = was selected for production.
+CANDIDATE := models/candidates/$(VERSION).json
 RELEASE := models/releases/$(VERSION).json
-# The file that says which version production uses. It is kept in Git.
+# The file that says which release production uses now.
 POINTER := models/production.env
+# MAX_MSE=<n> changes the highest score that the checks accept.
+LIMIT_FLAG := $(if $(MAX_MSE),--max-mse $(MAX_MSE))
 
 .PHONY: train publish gate promote
 # RUN names one training run. It has no default, so two runs never overwrite each other
@@ -130,24 +135,28 @@ train: build-ml ## Train and evaluate the toy model as RUN, into the model store
 	$(COMPOSE) run --rm train \
 		python -m examples.model_lifecycle.train --output-dir /model-store/_runs/$(RUN)
 
-publish: build-ml ## Publish the model of RUN as VERSION, with its metadata in models/releases/
+publish: build-ml ## Make the model of RUN the candidate VERSION, if it passes the checks
 	@test -n "$(VERSION)" && test -n "$(RUN)" \
 		|| { echo "usage: make publish VERSION=v1 RUN=exp-1"; exit 1; }
-	mkdir -p models/releases
+	mkdir -p models/candidates
 	# Write to a temporary file first: a failed publish leaves no half-written file.
-	$(HANDOFF) publish --version $(VERSION) --run $(RUN) > $(RELEASE).tmp \
-		|| { rm -f $(RELEASE).tmp; exit 1; }
-	mv $(RELEASE).tmp $(RELEASE)
-	cat $(RELEASE)
+	$(HANDOFF) publish --version $(VERSION) --run $(RUN) $(LIMIT_FLAG) > $(CANDIDATE).tmp \
+		|| { rm -f $(CANDIDATE).tmp; exit 1; }
+	mv $(CANDIDATE).tmp $(CANDIDATE)
+	cat $(CANDIDATE)
 
-gate: build-ml ## Check the published VERSION before it can be used. MAX_MSE=<n> sets the limit
+gate: build-ml ## Check that VERSION in the model store is still what was published
 	@test -n "$(VERSION)" || { echo "usage: make gate VERSION=v1"; exit 1; }
-	$(HANDOFF) gate --version $(VERSION) $(if $(MAX_MSE),--max-mse $(MAX_MSE))
+	$(HANDOFF) gate --version $(VERSION) $(LIMIT_FLAG)
 
 promote: build-ml ## Select VERSION for production, only if it passes the gate
 	@test -n "$(VERSION)" || { echo "usage: make promote VERSION=v1"; exit 1; }
 	# Write to a temporary file first: a version that fails the gate leaves the pointer untouched.
-	$(HANDOFF) promote --version $(VERSION) $(if $(MAX_MSE),--max-mse $(MAX_MSE)) \
-		> $(POINTER).tmp || { rm -f $(POINTER).tmp; exit 1; }
+	$(HANDOFF) promote --version $(VERSION) $(LIMIT_FLAG) > $(POINTER).tmp \
+		|| { rm -f $(POINTER).tmp; exit 1; }
 	mv $(POINTER).tmp $(POINTER)
+	# The candidate becomes a release: its file moves, so a version is never in both folders.
+	# A version that is already a release (a rollback) has no file to move.
+	mkdir -p models/releases
+	if [ -f $(CANDIDATE) ]; then mv $(CANDIDATE) $(RELEASE); fi
 	cat $(POINTER)
