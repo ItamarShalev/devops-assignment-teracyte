@@ -3,7 +3,7 @@
 Exit codes:
 0 - all checks passed
 1 - a check failed
-2 - the analysis failed
+2 - the analysis failed, a database could not be read, or the verifier stopped with an error
 3 - timeout.
 """
 
@@ -16,11 +16,14 @@ import signal
 import subprocess
 import sys
 import time
+import traceback
+from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 
 import psycopg
 from pymongo import MongoClient
+from pymongo.errors import PyMongoError
 
 # The repository root: this file is in tests/, one level below it.
 ROOT: Path = Path(__file__).resolve().parents[1]
@@ -86,7 +89,7 @@ def check_postgres(experiment_id: str, expected_sha256: str) -> bool:
     # A fraction is between 0 and 1, and an 8-bit pixel intensity between 0 and 255.
     metrics_ok: bool = check(
         "metric values",
-        all(0.0 <= row[2] <= 1.0 and 0.0 <= row[3] <= 255.0 for row in rows),
+        bool(rows) and all(0.0 <= row[2] <= 1.0 and 0.0 <= row[3] <= 255.0 for row in rows),
         "foreground_fraction in 0..1, mean_intensity in 0..255",
     )
     return ids_ok and digest_ok and metrics_ok
@@ -109,6 +112,17 @@ def check_mongo(experiment_id: str) -> bool:
     return status_ok and count_ok
 
 
+def read_database(
+    name: str, check_function: Callable[..., bool], *arguments: str
+) -> bool | None:
+    """Run the checks of one database. Return None when the database cannot be read."""
+    try:
+        return check_function(*arguments)
+    except (psycopg.Error, PyMongoError) as error:
+        print(f"FAIL  {name}: cannot read the database: {error}")
+        return None
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--timeout", type=float, default=180.0, help="seconds allowed for the analysis")
@@ -122,7 +136,11 @@ def main() -> int:
 
     # 1. The expected digest, from the model file itself, before anything runs.
     manifest: dict = json.loads(manifest_path.read_text())
-    expected_sha256: str = args.expected_sha256 or sha256_of_file(ROOT / manifest["model_path"])
+    expected_sha256: str = (
+        args.expected_sha256
+        if args.expected_sha256 is not None
+        else sha256_of_file(ROOT / manifest["model_path"])
+    )
 
     # 2. A new experiment id, so results of an earlier run cannot pass the checks.
     stamp: str = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
@@ -140,11 +158,26 @@ def main() -> int:
         return 2
     check("analysis time", True, f"{seconds:.1f} s, the limit is {args.timeout:.0f} s")
 
-    # 4. The results in both databases. Both are always checked.
-    postgres_ok: bool = check_postgres(experiment_id, expected_sha256)
-    mongo_ok: bool = check_mongo(experiment_id)
+    # 4. The results in both databases. Both are always checked, also when one cannot be read.
+    postgres_ok: bool | None = read_database(
+        "PostgreSQL", check_postgres, experiment_id, expected_sha256
+    )
+    mongo_ok: bool | None = read_database("MongoDB", check_mongo, experiment_id)
+    if postgres_ok is None or mongo_ok is None:
+        # Not a wrong result: the results could not be checked at all.
+        return 2
     return 0 if postgres_ok and mongo_ok else 1
 
 
+def run() -> int:
+    """Run main. A crash must not look like a failed check, which is exit code 1."""
+    try:
+        return main()
+    except Exception:
+        traceback.print_exc()
+        print("FAIL  verifier: stopped by an error, see the traceback above")
+        return 2
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(run())
