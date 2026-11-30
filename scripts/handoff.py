@@ -11,6 +11,7 @@ Runs in the train image. The model store is a folder; MODEL_STORE says where it 
 
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
@@ -73,6 +74,16 @@ class Command(ABC):
         """A version or a run becomes a folder name, so only simple names are allowed."""
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", name):
             raise HandoffError(f"invalid name: {name}")
+        # MODEL=production means "the release in the pointer file", so no version may have it.
+        if name == "production":
+            raise HandoffError('"production" names the pointer file: use another name')
+
+    @staticmethod
+    def check_score(name: str, value: object) -> None:
+        """A score or a limit must be a real number. NaN would pass every comparison."""
+        is_number: bool = isinstance(value, (int, float)) and not isinstance(value, bool)
+        if not is_number or not math.isfinite(value) or value < 0:
+            raise HandoffError(f"{name} must be a finite number, zero or more: got {value!r}")
 
     @staticmethod
     def sha256_of_file(path: Path) -> str:
@@ -93,8 +104,24 @@ class Command(ABC):
         raise HandoffError(f"version {version} is not a candidate or a release: publish it first")
 
     @staticmethod
+    def store_version(source: Path, version: str) -> None:
+        """Copy the files of a version into the store. Its folder appears only when complete."""
+        target: Path = STORE / version
+        # Copy to a waiting folder first: a copy that stops in the middle leaves no version.
+        waiting: Path = STORE / f"_incoming-{version}"
+        shutil.rmtree(waiting, ignore_errors=True)
+        waiting.mkdir(parents=True)
+        for name in FILES:
+            shutil.copy2(source / name, waiting / name)
+        # A broken copy of this version may be here from before. The checked files replace it.
+        shutil.rmtree(target, ignore_errors=True)
+        waiting.rename(target)
+
+    @staticmethod
     def check_model(artifact: Path, test_mse: float, max_mse: float) -> None:
         """The checks that make a model fit for use. Raise HandoffError at the first that fails."""
+        Command.check_score("the test MSE", test_mse)
+        Command.check_score("the limit", max_mse)
         # Cheap, so done every time: the supplied loader accepts the file,
         # and it predicts in the agreed shape.
         # Imported here because only the train image holds the training example.
@@ -160,9 +187,7 @@ class Publish(Command):
                     f"version {version} already holds another model: use a new version"
                 )
         else:
-            target.mkdir(parents=True)
-            for name in FILES:
-                shutil.copy2(source / name, target / name)
+            self.store_version(source, version)
         model: dict = json.loads((target / "model.json").read_text())
         return {
             "version": version,
@@ -196,19 +221,23 @@ class Gate(Command):
     def run(self, args: Namespace) -> dict:
         return self.gate(args.version, args.max_mse)
 
-    def gate(self, version: str, max_mse: float) -> dict:
-        """Check the digest, then the model itself. Raise HandoffError at the first failure."""
+    def gate(self, version: str, max_mse: float, downloaded: Path | None = None) -> dict:
+        """Check the digest, then the model itself. Raise HandoffError at the first failure.
+
+        The file that is checked is the one in the store, or a downloaded file that is not
+        in the store yet.
+        """
         self.check_name(version)
         version_file: Path = self.find_version(version)
         try:
             metadata: dict = json.loads(version_file.read_text())
             recorded_sha256: str = metadata["sha256"]
             test_mse: float = metadata["evaluation"]["test_mse"]
-            artifact: Path = STORE / metadata["artifact"]
+            artifact: Path = downloaded or STORE / metadata["artifact"]
         except (ValueError, KeyError, TypeError) as error:
             raise HandoffError(f"{version_file} is not a valid version file: {error!r}") from error
         if not artifact.is_file():
-            raise HandoffError(f"{artifact} is not in the model store")
+            raise HandoffError(f"{artifact} does not exist")
 
         # Cheap, so computed again: the file is the one that was published.
         actual_sha256: str = self.sha256_of_file(artifact)
@@ -236,6 +265,36 @@ class Gate(Command):
             "checks of publishing. Use it before a promotion, and after a model was copied or "
             "downloaded. Cheap checks are computed again; the score is the one recorded in Git "
             "when the version was published, and it is trusted."
+        )
+
+
+class Install(Gate):
+    """Put a downloaded version into the store, but only after it passed the gate."""
+
+    def add_arguments(self, parser: ArgumentParser) -> None:
+        super().add_arguments(parser)
+        parser.add_argument(
+            "--source", required=True, type=Path, help="the folder with the downloaded files"
+        )
+
+    def run(self, args: Namespace) -> dict:
+        source: Path = args.source
+        for name in FILES:
+            if not (source / name).is_file():
+                raise HandoffError(f"{name} is missing in {source}")
+        # The gate runs on the downloaded file. A file that fails changes nothing in the store.
+        checked: dict = self.gate(args.version, args.max_mse, downloaded=source / "model.json")
+        self.store_version(source, args.version)
+        return checked | {"installed": True}
+
+    def short_help(self) -> str:
+        return "put a downloaded version into the store, after it passed the gate"
+
+    def help(self) -> str:
+        return (
+            "Run the gate on a downloaded model file. Only if it passes, copy the files into the "
+            "store under the version name. A download that fails the gate leaves the store as "
+            "it was, so a version that is already there stays usable."
         )
 
 
