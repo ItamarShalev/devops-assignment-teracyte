@@ -131,3 +131,13 @@ The document grows with the stages. Evidence for every claim is in [EVIDENCE.md]
   appeared, and the target failed.
 - **Limit:** The check shows that a new report was written, not which task wrote it. A stricter
   check would ask Celery for the result of that task id.
+
+## Stage 2: verify an experiment
+
+### A plain script with its own exit codes
+
+- **Decision:** The verifier is a plain Python script. It exits with 1 for a wrong result, 2 when
+  the analysis fails or the results cannot be read, and 3 on timeout.
+- **Why:** Each failure needs a different action, so one code for all would hide which one happened.
+- **Alternative:** A pytest test: nicer reports, but every failed test gives the same exit code, 1.
+- **Not done:** Runs leave their rows and files behind. The metric check tests only the range.
