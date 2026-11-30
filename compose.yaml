@@ -1,5 +1,5 @@
 # Shared by the application services: one image, the same addresses, the same data volume.
-# Each of the three services also has a memory limit of two to three times its measured peak
+# Each of the three services also has a memory limit of at least twice its measured peak
 # and one CPU. How the numbers were measured is in EVIDENCE.md.
 x-app: &app
   build:

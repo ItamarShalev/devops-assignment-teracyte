@@ -80,7 +80,7 @@ The document grows with the stages. Evidence for every claim is in [EVIDENCE.md]
   With the Celery default, the worker's memory depends on the machine: 1 GB when idle on a 24-core
   host. With two worker processes it is about 210 MiB and no longer depends on the number of cores.
   In three single runs with 1, 2 and 4 CPUs the analysis was not faster, so one is enough.
-  Each limit is two to three times the measured peak. The margin is large because I tested only
+  Each limit is at least twice the measured peak. The margin is large because I tested only
   five images and no real load. With real traffic I would measure again and tighten it.
 - **Alternative:** No limits, or round numbers without a measurement.
 - **Trade-off:** Measured with the five test images. Real load can need more. The databases have
