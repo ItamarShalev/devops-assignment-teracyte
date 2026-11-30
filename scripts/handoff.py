@@ -16,6 +16,7 @@ import os
 import re
 import shutil
 import sys
+import tempfile
 from abc import ABC, abstractmethod
 from argparse import ArgumentParser, Namespace
 from pathlib import Path
@@ -114,11 +115,13 @@ class Command(ABC):
 
         A copy that stops in the middle leaves no version behind, only the waiting folder.
         A name that starts with "_" can never be a version, so nothing reads it by mistake.
+        Every call gets its own folder, so two calls at the same time cannot mix their files.
         """
-        waiting: Path = STORE / f"_incoming-{version}"
         try:
-            shutil.rmtree(waiting, ignore_errors=True)
-            waiting.mkdir(parents=True)
+            STORE.mkdir(parents=True, exist_ok=True)
+            waiting: Path = Path(tempfile.mkdtemp(prefix=f"_incoming-{version}-", dir=STORE))
+            # mkdtemp makes the folder private. A version must be readable like the others.
+            waiting.chmod(0o755)
             for name in FILES:
                 shutil.copy2(source / name, waiting / name)
         except OSError as error:
@@ -126,17 +129,18 @@ class Command(ABC):
         return waiting
 
     @staticmethod
-    def accept_version(waiting: Path, version: str) -> None:
-        """Give the waiting folder the name of the version. It is complete from the first moment."""
+    def accept_version(waiting: Path, version: str, sha256: str) -> None:
+        """Give the waiting folder the name of the version, unless a good copy is already there."""
         target: Path = STORE / version
-        old: Path = STORE / f"_old-{version}"
+        installed: Path = target / "model.json"
         try:
-            shutil.rmtree(old, ignore_errors=True)
-            # An earlier copy is moved aside first and deleted only after the new one is in place.
-            if target.exists():
-                target.rename(old)
+            # A version never changes, so a copy with the right digest is left exactly as it is.
+            if installed.is_file() and Command.sha256_of_file(installed) == sha256:
+                shutil.rmtree(waiting, ignore_errors=True)
+                return
+            # What is here now is broken or half-written, so nothing good can be lost.
+            shutil.rmtree(target, ignore_errors=True)
             waiting.rename(target)
-            shutil.rmtree(old, ignore_errors=True)
         except OSError as error:
             raise HandoffError(f"cannot put {version} into the store: {error}") from error
 
@@ -210,7 +214,7 @@ class Publish(Command):
                     f"version {version} already holds another model: use a new version"
                 )
         else:
-            self.accept_version(self.stage_version(source, version), version)
+            self.accept_version(self.stage_version(source, version), version, source_sha256)
         model: dict = json.loads((target / "model.json").read_text())
         return {
             "version": version,
@@ -320,7 +324,7 @@ class Install(Gate):
             # A file that fails changes nothing in the store.
             shutil.rmtree(waiting, ignore_errors=True)
             raise
-        self.accept_version(waiting, args.version)
+        self.accept_version(waiting, args.version, checked["sha256"])
         return checked | {"installed": True}
 
     def short_help(self) -> str:

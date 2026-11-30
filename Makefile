@@ -233,4 +233,4 @@ download: check-names build-ml ## Get VERSION, or VERSION=production, into the m
 	# goes into the store, so a bad download never replaces a good version.
 	folder=$$(realpath "$${FROM:-$(FETCHED)}"); \
 	$(COMPOSE) run --rm --volume "$$folder":/download:ro train \
-		python -m scripts.handoff install --version $(WANTED) --source /download
+		python -m scripts.handoff install --version $(WANTED) --source /download $(LIMIT_FLAG)
