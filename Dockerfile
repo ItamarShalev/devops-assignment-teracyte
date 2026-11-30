@@ -22,17 +22,15 @@ ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1
 
 
-# Only the requirement files first: this layer is rebuilt when a library changes,
+# Only the lock file first: this layer is rebuilt when a library changes,
 # not every time the code changes.
-COPY requirements-local.txt ./
-COPY services/api/requirements.txt services/api/
-COPY pipelines/steps/preprocess/requirements.txt pipelines/steps/preprocess/
-COPY pipelines/steps/ml_infer/requirements.txt pipelines/steps/ml_infer/
-COPY pipelines/steps/db_update/requirements.txt pipelines/steps/db_update/
+# requirements.lock holds one exact version of every library. "make lock" writes it
+# from requirements-local.txt, which gives ranges. The image is built from the lock only.
+COPY requirements.lock ./
 
 # The download cache stays on the build machine between builds and never enters the image.
 RUN --mount=type=cache,target=/root/.cache/uv \
-    UV_LINK_MODE=copy uv pip install --system -r requirements-local.txt
+    UV_LINK_MODE=copy uv pip install --system -r requirements.lock
 
 # Not root. The two mount points belong to this user, so a new volume gets the right owner.
 RUN useradd --uid 10001 --create-home app \
