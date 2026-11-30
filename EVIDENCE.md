@@ -157,3 +157,333 @@ head -5 data/objects/reports/demo-local.json
 The API returned the five results and the export was queued. A report file for the experiment existed
 afterwards. The worker's log, which would tie the file to this task, was not recorded in this run.
 This is the starting point: the starter runs on the host before any change.
+
+## Stage 1: the workloads in containers
+
+Date: 2026-11-30. Machine: WSL 2. A fresh clone of this repository at commit `96dc96b`, in a new folder,
+with a new Compose project and an empty data volume. The Docker build cache of the machine was kept.
+Lines that only report container state are cut and marked with `[...]`.
+
+### Build and start the services
+
+```bash
+git clone git@github.com:ItamarShalev/devops-assignment-teracyte.git devops-assignment-teracyte-clean
+```
+
+```bash
+make up
+```
+
+```text
+docker compose up --detach --build --wait
+[...]
+ Container devops-assignment-teracyte-clean-postgres-1 Healthy
+ Container devops-assignment-teracyte-clean-worker-1 Started
+ Container devops-assignment-teracyte-clean-mongo-1 Healthy
+ Container devops-assignment-teracyte-clean-api-1 Started
+ Container devops-assignment-teracyte-clean-postgres-1 Healthy
+ Container devops-assignment-teracyte-clean-redis-1 Healthy
+ Container devops-assignment-teracyte-clean-mongo-1 Healthy
+ Container devops-assignment-teracyte-clean-api-1 Healthy
+ Container devops-assignment-teracyte-clean-worker-1 Healthy
+```
+
+The build log is cut. The image layers came from the local Docker build cache, so this is not a cold build
+time. `--wait` returned when all five services were healthy.
+
+```bash
+docker compose ps --format 'table {{.Service}}\t{{.Status}}'
+```
+
+```text
+SERVICE    STATUS
+api        Up 11 seconds (healthy)
+mongo      Up 14 seconds (healthy)
+postgres   Up 15 seconds (healthy)
+redis      Up 15 seconds (healthy)
+worker     Up 12 seconds (healthy)
+```
+
+### Generate the fixtures
+
+```bash
+make fixtures
+```
+
+```text
+docker compose run --rm analysis python -m scripts.generate_mock_data
+[...]
+{"image_ids": ["image-001", "image-002", "image-003", "image-004", "image-005"], "model_path": "data/model/model.weights", "width": 3072, "height": 2048}
+```
+
+### One analysis run
+
+```bash
+make analysis
+```
+
+```text
+docker compose run --rm analysis python -m scripts.run_local --experiment-id demo-local
+[...]
+{"experiment_id": "demo-local", "image_id": "image-001", "mask_path": "/app/data/objects/masks/demo-local/image-001.png", "threshold": 127, "width": 3072, "height": 2048, "foreground_pixels": 3156788, "duration_seconds": 0.483}
+{"experiment_id": "demo-local", "image_id": "image-001", "foreground_fraction": 0.501758, "mean_intensity": 191.511, "model_sha256": "70b292c8f995c6aa958263c61bbfd4a96a3334466f78b158f7f5015035cbf95f", "duration_seconds": 0.174}
+{"experiment_id": "demo-local", "image_id": "image-002", "mask_path": "/app/data/objects/masks/demo-local/image-002.png", "threshold": 127, "width": 3072, "height": 2048, "foreground_pixels": 3156781, "duration_seconds": 0.53}
+{"experiment_id": "demo-local", "image_id": "image-002", "foreground_fraction": 0.501757, "mean_intensity": 191.519, "model_sha256": "70b292c8f995c6aa958263c61bbfd4a96a3334466f78b158f7f5015035cbf95f", "duration_seconds": 0.227}
+{"experiment_id": "demo-local", "image_id": "image-003", "mask_path": "/app/data/objects/masks/demo-local/image-003.png", "threshold": 127, "width": 3072, "height": 2048, "foreground_pixels": 3156823, "duration_seconds": 0.697}
+{"experiment_id": "demo-local", "image_id": "image-003", "foreground_fraction": 0.501764, "mean_intensity": 191.473, "model_sha256": "70b292c8f995c6aa958263c61bbfd4a96a3334466f78b158f7f5015035cbf95f", "duration_seconds": 0.195}
+{"experiment_id": "demo-local", "image_id": "image-004", "mask_path": "/app/data/objects/masks/demo-local/image-004.png", "threshold": 127, "width": 3072, "height": 2048, "foreground_pixels": 3157034, "duration_seconds": 0.528}
+{"experiment_id": "demo-local", "image_id": "image-004", "foreground_fraction": 0.501797, "mean_intensity": 191.5, "model_sha256": "70b292c8f995c6aa958263c61bbfd4a96a3334466f78b158f7f5015035cbf95f", "duration_seconds": 0.186}
+{"experiment_id": "demo-local", "image_id": "image-005", "mask_path": "/app/data/objects/masks/demo-local/image-005.png", "threshold": 127, "width": 3072, "height": 2048, "foreground_pixels": 3156496, "duration_seconds": 0.47}
+{"experiment_id": "demo-local", "image_id": "image-005", "foreground_fraction": 0.501712, "mean_intensity": 191.498, "model_sha256": "70b292c8f995c6aa958263c61bbfd4a96a3334466f78b158f7f5015035cbf95f", "duration_seconds": 0.156}
+{"experiment_id": "demo-local", "written": 5}
+{"experiment_id": "demo-local", "image_count": 5, "status": "COMPLETED"}
+```
+
+Five images, status `COMPLETED`. `mask_path` is under `/app/data`, the mounted volume. In Stage 0 it was a
+path of the host.
+
+### The API results and the Celery export
+
+```bash
+make smoke
+```
+
+```text
+curl --fail --silent http://127.0.0.1:8000/experiments/demo-local/results
+{"experiment_id":"demo-local","status":"COMPLETED","results":[{"image_id":"image-001","foreground_fraction":0.501758,"mean_intensity":191.511,"model_sha256":"70b292c8f995c6aa958263c61bbfd4a96a3334466f78b158f7f5015035cbf95f"},[...]]}
+# Remove an old report first, so the file found below was written by this export.
+docker compose exec -T worker rm -f data/objects/reports/demo-local.json
+curl --fail --silent -X POST http://127.0.0.1:8000/experiments/demo-local/exports
+{"task_id":"2441fb74-f3cd-499b-b2c3-8f38fef5066f","status":"QUEUED"}
+# Poll for the report, up to 30 seconds.
+for attempt in $(seq 1 30); do \
+	docker compose exec -T worker test -s data/objects/reports/demo-local.json && break; \
+	sleep 1; \
+done
+docker compose exec -T worker test -s data/objects/reports/demo-local.json
+docker compose logs --tail 3 worker
+worker-1  | [2026-11-30 14:09:02,499: INFO/MainProcess] celery@3e82fb5eb7a0 ready.
+worker-1  | [2026-11-30 14:09:27,676: INFO/MainProcess] Task exports.write_report[2441fb74-f3cd-499b-b2c3-8f38fef5066f] received
+worker-1  | [2026-11-30 14:09:27,709: INFO/ForkPoolWorker-15] Task exports.write_report[2441fb74-f3cd-499b-b2c3-8f38fef5066f] succeeded in 0.03193271100099082s: 'data/objects/reports/demo-local.json'
+```
+
+The first response is shortened: the same structure repeats for `image-002` to `image-005`.
+The task id from the API is the one the worker log shows as succeeded. The old report is deleted before the
+export is queued, so this export wrote the file. Its first lines:
+
+```bash
+docker compose exec -T worker head -n 8 data/objects/reports/demo-local.json
+```
+
+```text
+{
+  "experiment_id": "demo-local",
+  "results": [
+    {
+      "image_id": "image-001",
+      "foreground_fraction": 0.501758,
+      "mean_intensity": 191.511,
+      "model_sha256": "70b292c8f995c6aa958263c61bbfd4a96a3334466f78b158f7f5015035cbf95f"
+```
+
+### Addresses come from environment variables
+
+```bash
+docker compose exec -T api printenv MONGO_URL CELERY_BROKER_URL CELERY_RESULT_BACKEND
+```
+
+```text
+mongodb://mongo:27017
+redis://redis:6379/0
+redis://redis:6379/1
+```
+
+The addresses use the Compose service names, not `localhost`. `POSTGRES_URL` is set the same way; it is not
+printed here because it contains the demo password of the starter.
+
+### The image: user, uv, content and size
+
+```bash
+docker compose exec -T api id
+```
+
+```text
+uid=10001(app) gid=10001(app) groups=10001(app)
+```
+
+```bash
+docker compose exec -T api sh -c 'command -v uv || echo "uv: not found"'
+```
+
+```text
+uv: not found
+```
+
+```bash
+docker run --rm teracyte-runtime sh -c 'ls -A /app; echo "files in /app/data: $(ls -A /app/data | wc -l)"'
+```
+
+```text
+data
+pipelines
+requirements.lock
+scripts
+services
+tests
+files in /app/data: 0
+```
+
+```bash
+docker image inspect teracyte-runtime teracyte-train --format '{{index .RepoTags 0}} {{.Size}}'
+```
+
+```text
+teracyte-runtime:latest 342377590
+teracyte-train:latest 342291239
+```
+
+```bash
+docker run --rm teracyte-runtime du -sh /usr/local/lib/python3.14/site-packages
+```
+
+```text
+129M	/usr/local/lib/python3.14/site-packages
+```
+
+```bash
+docker image inspect teracyte-tools --format '{{.Size}}'
+```
+
+```text
+240822508
+```
+
+The containers run as the user `app`, not as root. uv is not in the image.
+`/app/data` is empty in the image, so no data or weights are in a layer.
+Both images are 342 MB, and 129 MB of that is the libraries. The `tools` stage, which is only Python and
+uv, is 241 MB. Earlier the same day, with uv copied into the image, the same command gave 404,982,336 bytes
+for the runtime image.
+
+### The lock file check
+
+```bash
+make lock-check; echo "exit code: $?"
+```
+
+```text
+docker build --target tools --tag teracyte-tools .
+[...]
+git diff --exit-code requirements.lock
+exit code: 0
+```
+
+The lock matches the requirement files. Then one requirement was added without running `make lock`:
+
+```bash
+echo "requests>=2,<3" >> requirements-local.txt
+```
+
+```bash
+make lock-check; echo "exit code: $?"
+```
+
+```text
+[...]
+git diff --exit-code requirements.lock
++certifi==2026.11.20
++charset-normalizer==3.5.3
++requests==2.34.2
++urllib3==2.8.0
+make: *** [Makefile:45: lock-check] Error 1
+exit code: 2
+```
+
+The check fails and shows the versions that are missing from the lock. The change was reverted afterwards.
+
+### Failure: the smoke check when the worker writes no report
+
+The worker was told to stop taking tasks from its queue, so the export stays queued.
+
+```bash
+docker compose exec -T worker python -m celery -A services.api.tasks.celery_app control cancel_consumer celery
+```
+
+```text
+->  celery@3e82fb5eb7a0: OK
+        no longer consuming from celery
+```
+
+```bash
+make smoke; echo "exit code: $?"
+```
+
+```text
+curl --fail --silent http://127.0.0.1:8000/experiments/demo-local/results
+{"experiment_id":"demo-local","status":"COMPLETED","results":[{"image_id":"image-001","foreground_fraction":0.501758,"mean_intensity":191.511,"model_sha256":"70b292c8f995c6aa958263c61bbfd4a96a3334466f78b158f7f5015035cbf95f"},[...]]}
+# Remove an old report first, so the file found below was written by this export.
+docker compose exec -T worker rm -f data/objects/reports/demo-local.json
+curl --fail --silent -X POST http://127.0.0.1:8000/experiments/demo-local/exports
+{"task_id":"7b0b0808-e05d-4ee6-8cc5-c67f1a439838","status":"QUEUED"}
+# Poll for the report, up to 30 seconds.
+for attempt in $(seq 1 30); do \
+	docker compose exec -T worker test -s data/objects/reports/demo-local.json && break; \
+	sleep 1; \
+done
+docker compose exec -T worker test -s data/objects/reports/demo-local.json
+make: *** [Makefile:72: smoke] Error 1
+exit code: 2
+```
+
+The export was queued, no report appeared in 30 seconds, and the target failed.
+
+### Failure: an analysis with a missing input image
+
+One input image was moved away inside the data volume, then the analysis was run under a new experiment id.
+
+```bash
+docker compose run --rm analysis sh -c 'mv data/objects/raw/image-003.png data/objects/raw/image-003.png.off'
+```
+
+```bash
+make analysis EXPERIMENT=fail-demo; echo "exit code: $?"
+```
+
+```text
+docker compose run --rm analysis python -m scripts.run_local --experiment-id fail-demo
+[...]
+FileNotFoundError: [Errno 2] No such file or directory: '/app/data/objects/raw/image-003.png'
+[...]
+make: *** [Makefile:61: analysis] Error 1
+exit code: 2
+```
+
+The traceback is cut. The runner stopped at the first failing step and returned 1. `make` reports that as
+`Error 1` and itself exits with 2. Both are nonzero, so a script or a CI step stops here.
+
+### Shutdown
+
+```bash
+make down
+```
+
+```text
+docker compose --profile jobs down
+[...]
+ Network devops-assignment-teracyte-clean_default Removing
+ Network devops-assignment-teracyte-clean_default Removed
+```
+
+### The same commands in CI
+
+The Dev workflow runs `make test-dev`, `make lock-check`, `make up`, `make fixtures`, `make analysis` and
+`make smoke` on a GitHub-hosted runner and uploads the service logs. On that clean runner, the step that
+builds the runtime image and runs the unit tests took 15 seconds, and the whole job about 80 seconds.
+
+- Dev workflow run, on pull request 7: https://github.com/ItamarShalev/devops-assignment-teracyte/actions/runs/46432343512
+- Data/ML workflow run, on pull request 7: https://github.com/ItamarShalev/devops-assignment-teracyte/actions/runs/46432343760
+
+### Setup limits
+
+- The repository is private, so the CI links open only for people with access.
+- The build times above are with a warm Docker cache on my machine; the only cold number is the CI one.
+- Tested on Linux (WSL 2) and on the GitHub runner only.
