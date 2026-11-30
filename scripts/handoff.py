@@ -1,4 +1,4 @@
-"""Model handoff between Data/ML and Dev: publish a trained model with its metadata.
+"""Model handoff between Data/ML and Dev: publish a model, check it, select it for production.
 
 Runs in the train image. The model store is a folder; MODEL_STORE says where it is.
 """
@@ -28,7 +28,10 @@ class HandoffError(Exception):
 
 
 class Command(ABC):
-    """One handoff command. A subclass gives its help texts, its arguments and what it does."""
+    """One handoff command. A subclass gives its flags, what it does and its help texts.
+
+    Every class keeps the same order: flags, run, helpers, short help, help.
+    """
 
     # Every subclass adds itself here when it is defined.
     registry: list[type["Command"]] = []
@@ -42,22 +45,18 @@ class Command(ABC):
         """The command name: the class name in snake_case, so PromoteModel is promote_model."""
         return re.sub(r"(?<!^)(?=[A-Z])", "_", type(self).__name__).lower()
 
-    @abstractmethod
-    def short_help(self) -> str:
-        """One line, shown in the list of commands."""
-
-    @abstractmethod
-    def help(self) -> str:
-        """The full explanation, shown by "<command> --help"."""
-
     def add_arguments(self, parser: ArgumentParser) -> None:
-        """Add the arguments of this command. Every command takes a version."""
+        """Add the flags of this command. Every command takes a version."""
         # Every argument is a named flag, so a command line reads without knowing the order.
         parser.add_argument("--version", required=True, help="the release name, like v1")
 
     @abstractmethod
     def run(self, args: Namespace) -> dict:
         """Do the work and return the result. Print nothing; raise HandoffError on failure."""
+
+    def render(self, result: dict) -> str:
+        """Turn the result into the text that main prints. JSON, unless a command says otherwise."""
+        return json.dumps(result, indent=2)
 
     @staticmethod
     def check_name(name: str) -> None:
@@ -74,20 +73,17 @@ class Command(ABC):
                 digest.update(chunk)
         return digest.hexdigest()
 
+    @abstractmethod
+    def short_help(self) -> str:
+        """One line, shown in the list of commands."""
+
+    @abstractmethod
+    def help(self) -> str:
+        """The full explanation, shown by "<command> --help"."""
+
 
 class Publish(Command):
-    """Copy the staged model to its own version folder and print the handoff metadata."""
-
-    def short_help(self) -> str:
-        return "publish the staged model as a version and print its metadata"
-
-    def help(self) -> str:
-        return (
-            "Copy model.json and evaluation.json of one training run to a folder named after "
-            "the version, and print the handoff metadata as JSON. A version never changes: "
-            "publishing the same model again is fine, another model under the same version is "
-            "refused. Publishing does not select the model for production."
-        )
+    """Copy the model of one training run to its own version folder."""
 
     def add_arguments(self, parser: ArgumentParser) -> None:
         super().add_arguments(parser)
@@ -130,20 +126,20 @@ class Publish(Command):
             "evaluation": json.loads((target / "evaluation.json").read_text()),
         }
 
-
-class Gate(Command):
-    """Check a published version before Dev may use it."""
-
     def short_help(self) -> str:
-        return "check a published version before it can be used"
+        return "publish the model of a training run as a version and print its metadata"
 
     def help(self) -> str:
         return (
-            "Check that the published file is the one in the metadata, that the supplied loader "
-            "accepts it, that it predicts in the agreed shape, and that the score recorded at "
-            "training time is within the limit. Cheap checks are computed again; the score is "
-            "trusted, because the digest proves it is the same file."
+            "Copy model.json and evaluation.json of one training run to a folder named after "
+            "the version, and print the handoff metadata as JSON. A version never changes: "
+            "publishing the same model again is fine, another model under the same version is "
+            "refused. Publishing does not select the model for production."
         )
+
+
+class Gate(Command):
+    """Check a published version before Dev may use it."""
 
     def add_arguments(self, parser: ArgumentParser) -> None:
         super().add_arguments(parser)
@@ -193,10 +189,49 @@ class Gate(Command):
         return {
             "version": version,
             "gate": "passed",
+            "artifact": metadata["artifact"],
             "sha256": actual_sha256,
             "test_mse": test_mse,
             "max_mse": max_mse,
         }
+
+    def short_help(self) -> str:
+        return "check a published version before it can be used"
+
+    def help(self) -> str:
+        return (
+            "Check that the published file is the one in the metadata, that the supplied loader "
+            "accepts it, that it predicts in the agreed shape, and that the score recorded at "
+            "training time is within the limit. Cheap checks are computed again; the score is "
+            "trusted, because the digest proves it is the same file."
+        )
+
+
+class Promote(Gate):
+    """Select a version for production, but only after it passed the gate."""
+
+    def run(self, args: Namespace) -> dict:
+        # The gate raises HandoffError on any failed check, so nothing below runs for a bad model.
+        checked: dict = self.gate(args.version, args.max_mse)
+        return {
+            "MODEL_VERSION": checked["version"],
+            "MODEL_ARTIFACT": checked["artifact"],
+            "MODEL_SHA256": checked["sha256"],
+        }
+
+    def render(self, result: dict) -> str:
+        # The pointer is an env file: make, Compose and Kubernetes read it without any code.
+        return "\n".join(f"{key}={value}" for key, value in result.items())
+
+    def short_help(self) -> str:
+        return "select a version for production, after it passed the gate"
+
+    def help(self) -> str:
+        return (
+            "Run the gate on the version. Only if it passes, return the production pointer: "
+            "the version, the path of the model in the store and its digest. "
+            "A version that fails the gate is never selected."
+        )
 
 
 def main() -> None:
@@ -218,8 +253,8 @@ def main() -> None:
         result: dict = args.handler.run(args)
     except HandoffError as error:
         sys.exit(str(error))
-    # The result goes to standard output as JSON; the Makefile saves it into the repository.
-    print(json.dumps(result, indent=2))
+    # The result goes to standard output; the Makefile saves it into the repository.
+    print(args.handler.render(result))
 
 
 if __name__ == "__main__":

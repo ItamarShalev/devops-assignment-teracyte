@@ -117,8 +117,10 @@ verify-timeout: build-dev ## Prove the time limit works: a one-second limit must
 # the build log would go to standard output and into the saved JSON.
 HANDOFF := $(COMPOSE) run --rm train python -m scripts.handoff
 CANDIDATE := models/candidates/$(VERSION).json
+# The file that says which version production uses. It is kept in Git.
+POINTER := models/production.env
 
-.PHONY: train publish gate
+.PHONY: train publish gate promote
 # RUN names one training run. It has no default, so two runs never overwrite each other
 # by accident, and "publish" always says which run it takes.
 train: build-ml ## Train and evaluate the toy model as RUN, into the model store
@@ -139,3 +141,11 @@ publish: build-ml ## Publish the model of RUN as VERSION, with its metadata in m
 gate: build-ml ## Check the published VERSION before it can be used. MAX_MSE=<n> sets the limit
 	@test -n "$(VERSION)" || { echo "usage: make gate VERSION=v1"; exit 1; }
 	$(HANDOFF) gate --version $(VERSION) $(if $(MAX_MSE),--max-mse $(MAX_MSE))
+
+promote: build-ml ## Select VERSION for production, only if it passes the gate
+	@test -n "$(VERSION)" || { echo "usage: make promote VERSION=v1"; exit 1; }
+	# Write to a temporary file first: a version that fails the gate leaves the pointer untouched.
+	$(HANDOFF) promote --version $(VERSION) $(if $(MAX_MSE),--max-mse $(MAX_MSE)) \
+		> $(POINTER).tmp || { rm -f $(POINTER).tmp; exit 1; }
+	mv $(POINTER).tmp $(POINTER)
+	cat $(POINTER)
