@@ -65,14 +65,14 @@ def check(name: str, passed: bool, detail: str) -> bool:
 
 
 def check_postgres(experiment_id: str, expected_sha256: str) -> bool:
-    """Exactly the five expected images, each with the expected model digest."""
+    """Exactly the five expected images, the expected model digest, and metric values in range."""
     postgres_url: str = os.getenv(
         "POSTGRES_URL", "postgresql://starter:starter@localhost:15432/experiments"
     )
     with psycopg.connect(postgres_url) as connection:
-        rows: list[tuple[str, str]] = connection.execute(
-            "SELECT image_id, model_sha256 FROM image_metrics"
-            " WHERE experiment_id = %s ORDER BY image_id",
+        rows: list[tuple[str, str, float, float]] = connection.execute(
+            "SELECT image_id, model_sha256, foreground_fraction, mean_intensity"
+            " FROM image_metrics WHERE experiment_id = %s ORDER BY image_id",
             (experiment_id,),
         ).fetchall()
     image_ids: list[str] = [row[0] for row in rows]
@@ -83,7 +83,13 @@ def check_postgres(experiment_id: str, expected_sha256: str) -> bool:
         digests == {expected_sha256},
         f"expected {expected_sha256}, found {sorted(digests)}",
     )
-    return ids_ok and digest_ok
+    # A fraction is between 0 and 1, and an 8-bit pixel intensity between 0 and 255.
+    metrics_ok: bool = check(
+        "metric values",
+        all(0.0 <= row[2] <= 1.0 and 0.0 <= row[3] <= 255.0 for row in rows),
+        "foreground_fraction in 0..1, mean_intensity in 0..255",
+    )
+    return ids_ok and digest_ok and metrics_ok
 
 
 def check_mongo(experiment_id: str) -> bool:
