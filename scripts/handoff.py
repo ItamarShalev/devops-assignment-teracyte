@@ -113,18 +113,22 @@ class Command(ABC):
     def stage_version(source: Path, version: str) -> Path:
         """Copy the files of a version to a waiting folder in the store, and return that folder.
 
-        A copy that stops in the middle leaves no version behind, only the waiting folder.
+        A copy that stops in the middle leaves nothing behind: no version and no waiting folder.
         A name that starts with "_" can never be a version, so nothing reads it by mistake.
         Every call gets its own folder, so two calls at the same time cannot mix their files.
         """
         try:
             STORE.mkdir(parents=True, exist_ok=True)
             waiting: Path = Path(tempfile.mkdtemp(prefix=f"_incoming-{version}-", dir=STORE))
+        except OSError as error:
+            raise HandoffError(f"cannot write to the store: {error}") from error
+        try:
             # mkdtemp makes the folder private. A version must be readable like the others.
             waiting.chmod(0o755)
             for name in FILES:
                 shutil.copy2(source / name, waiting / name)
         except OSError as error:
+            shutil.rmtree(waiting, ignore_errors=True)
             raise HandoffError(f"cannot copy {version} into the store: {error}") from error
         return waiting
 
