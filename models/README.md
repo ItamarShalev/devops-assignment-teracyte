@@ -44,7 +44,7 @@ marks the production release after a promotion is merged. There is no `make` tar
 these two, so nobody uploads a model from a laptop by mistake. People only download:
 
 ```bash
-make download VERSION=v1              # get it on this machine; the gate then checks it
+make download VERSION=v1              # the gate checks it first; only then it enters the store
 make download VERSION=production      # the same, for the release that production uses
 make download VERSION=v1 FROM=<dir>   # the same, from files that were saved by hand
 ```

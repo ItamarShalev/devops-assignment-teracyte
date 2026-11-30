@@ -81,8 +81,13 @@ class Command(ABC):
     @staticmethod
     def check_score(name: str, value: object) -> None:
         """A score or a limit must be a real number. NaN would pass every comparison."""
-        is_number: bool = isinstance(value, (int, float)) and not isinstance(value, bool)
-        if not is_number or not math.isfinite(value) or value < 0:
+        # bool is a kind of int in Python, so it is refused by name.
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, (int, float))
+            or not math.isfinite(value)
+            or value < 0
+        ):
             raise HandoffError(f"{name} must be a finite number, zero or more: got {value!r}")
 
     @staticmethod
@@ -104,18 +109,36 @@ class Command(ABC):
         raise HandoffError(f"version {version} is not a candidate or a release: publish it first")
 
     @staticmethod
-    def store_version(source: Path, version: str) -> None:
-        """Copy the files of a version into the store. Its folder appears only when complete."""
-        target: Path = STORE / version
-        # Copy to a waiting folder first: a copy that stops in the middle leaves no version.
+    def stage_version(source: Path, version: str) -> Path:
+        """Copy the files of a version to a waiting folder in the store, and return that folder.
+
+        A copy that stops in the middle leaves no version behind, only the waiting folder.
+        A name that starts with "_" can never be a version, so nothing reads it by mistake.
+        """
         waiting: Path = STORE / f"_incoming-{version}"
-        shutil.rmtree(waiting, ignore_errors=True)
-        waiting.mkdir(parents=True)
-        for name in FILES:
-            shutil.copy2(source / name, waiting / name)
-        # A broken copy of this version may be here from before. The checked files replace it.
-        shutil.rmtree(target, ignore_errors=True)
-        waiting.rename(target)
+        try:
+            shutil.rmtree(waiting, ignore_errors=True)
+            waiting.mkdir(parents=True)
+            for name in FILES:
+                shutil.copy2(source / name, waiting / name)
+        except OSError as error:
+            raise HandoffError(f"cannot copy {version} into the store: {error}") from error
+        return waiting
+
+    @staticmethod
+    def accept_version(waiting: Path, version: str) -> None:
+        """Give the waiting folder the name of the version. It is complete from the first moment."""
+        target: Path = STORE / version
+        old: Path = STORE / f"_old-{version}"
+        try:
+            shutil.rmtree(old, ignore_errors=True)
+            # An earlier copy is moved aside first and deleted only after the new one is in place.
+            if target.exists():
+                target.rename(old)
+            waiting.rename(target)
+            shutil.rmtree(old, ignore_errors=True)
+        except OSError as error:
+            raise HandoffError(f"cannot put {version} into the store: {error}") from error
 
     @staticmethod
     def check_model(artifact: Path, test_mse: float, max_mse: float) -> None:
@@ -187,7 +210,7 @@ class Publish(Command):
                     f"version {version} already holds another model: use a new version"
                 )
         else:
-            self.store_version(source, version)
+            self.accept_version(self.stage_version(source, version), version)
         model: dict = json.loads((target / "model.json").read_text())
         return {
             "version": version,
@@ -233,7 +256,8 @@ class Gate(Command):
             metadata: dict = json.loads(version_file.read_text())
             recorded_sha256: str = metadata["sha256"]
             test_mse: float = metadata["evaluation"]["test_mse"]
-            artifact: Path = downloaded or STORE / metadata["artifact"]
+            stored: Path = STORE / metadata["artifact"]
+            artifact: Path = downloaded or stored
         except (ValueError, KeyError, TypeError) as error:
             raise HandoffError(f"{version_file} is not a valid version file: {error!r}") from error
         if not artifact.is_file():
@@ -282,9 +306,21 @@ class Install(Gate):
         for name in FILES:
             if not (source / name).is_file():
                 raise HandoffError(f"{name} is missing in {source}")
-        # The gate runs on the downloaded file. A file that fails changes nothing in the store.
-        checked: dict = self.gate(args.version, args.max_mse, downloaded=source / "model.json")
-        self.store_version(source, args.version)
+        self.check_name(args.version)
+        # The gate runs on our own copy, so the file that is checked is the file that is kept.
+        waiting: Path = self.stage_version(source, args.version)
+        try:
+            checked: dict = self.gate(
+                args.version, args.max_mse, downloaded=waiting / "model.json"
+            )
+            # The analysis reads the path in the version file, so the model must land there.
+            if checked["artifact"] != f"{args.version}/model.json":
+                raise HandoffError(f"unexpected artifact path: {checked['artifact']}")
+        except HandoffError:
+            # A file that fails changes nothing in the store.
+            shutil.rmtree(waiting, ignore_errors=True)
+            raise
+        self.accept_version(waiting, args.version)
         return checked | {"installed": True}
 
     def short_help(self) -> str:
