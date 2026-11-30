@@ -1,5 +1,5 @@
 # Dev's delivery path: the API, the worker, the analysis steps and the Terraform configuration.
-# Every step is a make target, the same one a developer runs.
+# The build, test and run steps are make targets, the same ones a developer runs.
 name: ci-core-dev
 
 on:
@@ -10,6 +10,7 @@ on:
       - "scripts/**"
       - "tests/**"
       - "requirements-local.txt"
+      - "requirements.lock"
       - "Dockerfile"
       - "compose.yaml"
       - ".dockerignore"
@@ -42,6 +43,10 @@ jobs:
 
       - name: Run Dev's unit tests in the runtime image
         run: make test-dev
+
+      # Fails when a requirement file changed and "make lock" was not run again.
+      - name: Check that the lock file matches the requirement files
+        run: make lock-check
 
       - name: Start the databases, the API and the worker
         run: make up
