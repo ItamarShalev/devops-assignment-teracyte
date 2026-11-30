@@ -72,6 +72,23 @@ The document grows with the stages. Evidence for every claim is in [EVIDENCE.md]
   so it shows that the API answers, not that it can reach the databases. A real health endpoint
   belongs in Dev's code, which I did not change.
 
+### Resource limits come from measurements
+
+- **Decision:** The API, the worker and the analysis have CPU and memory limits. The worker runs
+  two processes instead of the Celery default of one per CPU core.
+- **Why:** I measured the peak memory of each container (`memory.peak`) and set the limit above it.
+  With the Celery default, the worker's memory depends on the machine: 1 GB on a 24-core host.
+  With two processes it is about 210 MB on any machine. The analysis is not faster with more CPUs,
+  so one is enough. Each limit is about twice the measured peak. That is a wide margin, because the
+  measurement is small: five test images and no real load. With real traffic I would measure again
+  and tighten it.
+- **Alternative:** No limits, or round numbers without a measurement.
+- **Trade-off:** Measured with the five test images. Real load can need more. The databases have
+  no limits: in the cloud they are managed services, so local numbers would not carry over, and a
+  database that is killed by a low limit can lose data.
+- **Later:** If the workloads move to Kubernetes, these numbers can help choose the requests and
+  limits of the pods.
+
 ### CI from the start
 
 - **Decision:** The two workflows were added in the second pull request, together with the image and
@@ -93,8 +110,6 @@ The document grows with the stages. Evidence for every claim is in [EVIDENCE.md]
 
 ### Not done in this stage
 
-- **No resource limits.** The preprocess step can use a lot of memory. I did not measure it yet, and a
-  limit without a measurement is a guess.
 - **Both images also contain tests.** That is how `make test` runs them inside the images.
   A production image would not ship them.
 - **No cold build time on my machine.** The build in EVIDENCE.md used the local Docker cache. On a
