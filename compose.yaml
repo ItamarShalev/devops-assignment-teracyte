@@ -68,6 +68,16 @@ services:
     deploy:
       resources:
         limits: {cpus: "1", memory: 512M}
+  train:
+    # Data/ML's one-shot job: train and evaluate the model, and write it to the model store.
+    build:
+      context: .
+      target: train
+    image: teracyte-train
+    profiles: ["jobs"]
+    volumes:
+      # Only this service can write to the model store.
+      - model-store:/model-store
   postgres:
     image: postgres:16-alpine
     environment:
@@ -101,3 +111,4 @@ services:
       retries: 30
 volumes:
   data:
+  model-store:

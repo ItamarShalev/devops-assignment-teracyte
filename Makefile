@@ -106,3 +106,9 @@ verify-fail: ## Prove the check can fail: a wrong expected digest must give exit
 verify-timeout: ## Prove the time limit works: a one-second limit must give exit code 3
 	$(RUN) python -m tests.e2e_verify --timeout 1; \
 	code=$$?; echo "exit code: $$code"; test $$code -eq 3
+
+# ---- Model handoff ----
+
+.PHONY: train
+train: ## Train and evaluate the toy model in the train image, into the model store
+	$(COMPOSE) run --rm --build train
