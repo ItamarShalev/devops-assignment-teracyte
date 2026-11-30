@@ -16,7 +16,7 @@ make down       # stop everything; the data volume is kept
 ```
 
 - `make analysis EXPERIMENT=<id>` names the run (default `demo-local`). `make smoke` reads the same variable.
-- `make up API_PORT=<port>` moves the API to another host port (default `8000`).
+- `API_PORT=<port>` moves the API to another host port (default `8000`). Pass it to `make up` and to `make smoke`.
 - `make test` runs the unit tests of both teams inside their images.
 - `make lock` writes `requirements.lock` again. Run it after changing a requirement file.
 - `docker compose --profile jobs down --volumes` also deletes the generated data.
