@@ -570,3 +570,115 @@ builds the runtime image and runs the unit tests took 15 seconds, and the whole 
 - The repository is private, so the CI links open only for people with access.
 - The build times above are with a warm Docker cache on my machine; the only cold number is the CI one.
 - Tested on Linux (WSL 2) and on the GitHub runner only.
+
+## Stage 2: verify an experiment
+
+Date: 2026-11-30. Machine: WSL 2. A fresh clone of this repository at commit `be1d5a2`, in a new folder,
+with a new Compose project and an empty data volume. Most lines about container state and the JSON lines
+of the analysis steps are cut and marked with `[...]`.
+
+### Before the timer: services and fixtures
+
+```bash
+make up
+```
+
+```text
+docker compose up --detach --build --wait
+[...]
+ Container devops-assignment-teracyte-clean-redis-1 Healthy
+ Container devops-assignment-teracyte-clean-postgres-1 Healthy
+ Container devops-assignment-teracyte-clean-mongo-1 Healthy
+ Container devops-assignment-teracyte-clean-api-1 Healthy
+ Container devops-assignment-teracyte-clean-worker-1 Healthy
+```
+
+```bash
+make fixtures
+```
+
+```text
+docker compose run --rm analysis python -m scripts.generate_mock_data
+[...]
+{"image_ids": ["image-001", "image-002", "image-003", "image-004", "image-005"], "model_path": "data/model/model.weights", "width": 3072, "height": 2048}
+```
+
+The build, the startup of the services and the fixtures all happen here, before the verifier starts its clock.
+
+### A successful verification, with its duration
+
+```bash
+make verify; echo "exit code: $?"
+```
+
+```text
+docker compose run --rm analysis python -m tests.e2e_verify
+[...]
+experiment: verify-20261130-153029-ad55
+expected model digest: 70b292c8f995c6aa958263c61bbfd4a96a3334466f78b158f7f5015035cbf95f
+[...]
+PASS  analysis time: 13.4 s, the limit is 180 s
+PASS  PostgreSQL rows: found ['image-001', 'image-002', 'image-003', 'image-004', 'image-005']
+PASS  model digest: expected 70b292c8f995c6aa958263c61bbfd4a96a3334466f78b158f7f5015035cbf95f, found ['70b292c8f995c6aa958263c61bbfd4a96a3334466f78b158f7f5015035cbf95f']
+PASS  metric values: foreground_fraction in 0..1, mean_intensity in 0..255
+PASS  MongoDB status: found COMPLETED
+PASS  MongoDB result_count: found 5
+exit code: 0
+```
+
+The expected digest is printed before the analysis runs: it is computed from the model file, not from the
+results. Five images were analysed in 13.4 seconds, and the limit is 180 seconds.
+
+### A failing verification, with its exit code
+
+```bash
+make verify-fail; echo "exit code: $?"
+```
+
+```text
+docker compose run --rm analysis python -m tests.e2e_verify --expected-sha256 0000000000000000000000000000000000000000000000000000000000000000; \
+code=$?; echo "exit code: $code"; test $code -eq 1
+[...]
+experiment: verify-20261130-153045-c561
+expected model digest: 0000000000000000000000000000000000000000000000000000000000000000
+[...]
+PASS  analysis time: 11.9 s, the limit is 180 s
+PASS  PostgreSQL rows: found ['image-001', 'image-002', 'image-003', 'image-004', 'image-005']
+FAIL  model digest: expected 0000000000000000000000000000000000000000000000000000000000000000, found ['70b292c8f995c6aa958263c61bbfd4a96a3334466f78b158f7f5015035cbf95f']
+PASS  metric values: foreground_fraction in 0..1, mean_intensity in 0..255
+PASS  MongoDB status: found COMPLETED
+PASS  MongoDB result_count: found 5
+exit code: 1
+exit code: 0
+```
+
+The expected digest is wrong on purpose. The analysis itself passes, the digest check fails, and the
+verifier exits with 1: that is the first `exit code` line. The second one is the exit code of `make`:
+the target passes only when the verifier fails with 1.
+
+### The time limit stops the analysis
+
+```bash
+make verify-timeout; echo "exit code: $?"
+```
+
+```text
+docker compose run --rm analysis python -m tests.e2e_verify --timeout 1; \
+code=$?; echo "exit code: $code"; test $code -eq 3
+[...]
+experiment: verify-20261130-153100-55b5
+expected model digest: 70b292c8f995c6aa958263c61bbfd4a96a3334466f78b158f7f5015035cbf95f
+FAIL  timeout: stopped after 1.0 s, the limit is 1 s
+exit code: 3
+exit code: 0
+```
+
+With a limit of one second the verifier stops the analysis after 1.0 s and exits with 3.
+
+### The same commands in CI
+
+The Dev workflow runs `make verify`, `make verify-fail` and `make verify-timeout` after the smoke check.
+The run on `main` at the same commit:
+https://github.com/ItamarShalev/devops-assignment-teracyte/actions/runs/46450773862
+
+The clone and its data volume were deleted after this run.
