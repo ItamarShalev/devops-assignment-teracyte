@@ -14,7 +14,7 @@ COMPOSE := docker compose
 RUN := $(COMPOSE) run --rm analysis
 
 # These names are commands, not files that make should look for.
-.PHONY: help build build-dev build-ml test test-dev test-ml up down fixtures analysis smoke
+.PHONY: help build build-dev build-ml test test-dev test-ml up down fixtures analysis smoke lock lock-check
 
 help: ## List the commands
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "%-12s %s\n", $$1, $$2}'
@@ -30,6 +30,16 @@ test-dev: build-dev ## Run Dev's tests inside the runtime image
 
 test-ml: build-ml ## Run the Data/ML tests inside the train image
 	docker run --rm $(TRAIN_IMAGE) python -m pytest -q -p no:cacheprovider tests/test_model_lifecycle.py
+
+lock: build-dev ## Write requirements.lock: the exact versions that both images install
+	# uv and Python come from our own image, so the versions fit the Python that runs them.
+	# An existing lock is kept: only what the requirement files changed is resolved again.
+	docker run --rm --user $$(id -u):$$(id -g) --env HOME=/tmp \
+		--volume "$(CURDIR)":/src --workdir /src $(RUNTIME_IMAGE) \
+		uv pip compile --no-cache --quiet requirements-local.txt --output-file requirements.lock
+
+lock-check: lock ## Fail if requirements.lock no longer matches the requirement files
+	git diff --exit-code requirements.lock
 
 build: build-dev build-ml ## Build both images
 
