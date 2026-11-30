@@ -1,5 +1,30 @@
 # DevOps & MLOps Engineer — Take-Home Assignment
 
+## How to run
+
+This section is the submission's run guide. The assignment text starts below it.
+
+You need Docker with Compose, `make` and `curl`. Nothing is installed on the host.
+Every command is a `make` target; `make help` lists them and `make -n <target>` prints what a target runs.
+
+```bash
+make up         # build the image, start the databases, the API and the worker, wait until all are healthy
+make fixtures   # generate the five test images and the mock model, inside a container
+make analysis   # run one analysis; the exit code is nonzero if any step fails
+make smoke      # show the API results and queue a Celery export that writes a report
+make down       # stop everything; the data volume is kept
+```
+
+- `make analysis EXPERIMENT=<id>` names the run (default `demo-local`). `make smoke` reads the same variable.
+- `make up API_PORT=<port>` moves the API to another host port (default `8000`).
+- `make test` runs the unit tests of both teams inside their images.
+- `docker compose --profile jobs down --volumes` also deletes the generated data.
+
+The real output of these commands is in [EVIDENCE.md](EVIDENCE.md).
+The reason behind each choice is in [ARCHITECTURE_AND_DECISIONS.md](ARCHITECTURE_AND_DECISIONS.md).
+
+---
+
 You have **48 hours to submit**.
 
 Start with a clean, working baseline. If a requirement is beyond your experience, implement a simplified version and explain the missing production work.
