@@ -22,5 +22,34 @@ make promote VERSION=v1               # a release, and the one production uses
 make verify MODEL=production          # run the analysis with it and check the digest
 ```
 
+## The flow
+
+A solid arrow starts the next step at once. A dashed arrow means a person decides when.
+CI checks; a person decides. Nothing reaches production by itself.
+
+```mermaid
+flowchart TD
+    code["Pull request with training code"]
+    checks["ci-data-ml / checks<br>unit tests and a short training run"]
+    train["ci-data-ml / train<br>started by hand: train, check, publish"]
+    candidate["Candidate<br>models/candidates/v1.json"]
+    promote["make promote VERSION=v1<br>opens a pull request"]
+    release["Release<br>models/releases/v1.json"]
+    production["Production<br>models/production.env names v1"]
+
+    code -->|at once| checks
+    checks -.->|a person decides| train
+    train -->|only if the checks pass| candidate
+    candidate -.->|a person decides| promote
+    promote -->|the gate passes| release
+    release -.->|a person merges| production
+```
+
+| Step | Who starts it | What it proves |
+|---|---|---|
+| checks | every pull request | the training code still runs |
+| train | a person, by hand | this model passes the checks |
+| promote | a person, in a pull request | the file in the store is still that model |
+
 To see every version that production used, and when: `git log -p models/production.env`.
 To go back to an earlier release: `make promote VERSION=<that version>`.

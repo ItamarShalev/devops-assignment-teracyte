@@ -1,5 +1,16 @@
-# Data/ML's delivery path: the training example and the model releases.
+# Data/ML's delivery path: the training example, the handoff tool and the model versions.
 # It builds only the "train" target, so it never rebuilds the API.
+#
+# Two jobs:
+#   checks  on every change: unit tests and a short training run. No model is kept.
+#   train   only from the button: train a model and publish it as a candidate.
+#
+# This is the simple form: the "train" job runs the training itself and waits for it.
+# With real training, which takes hours on GPU machines, it would work like this:
+#   1. The job only sends the training to the training machines and ends in seconds.
+#   2. The training writes its model to a shared model store.
+#   3. The end of the training is an event that starts a job on another machine. That job
+#      downloads the model, checks it, and opens a pull request with the candidate file.
 name: ci-data-ml
 
 on:
@@ -7,10 +18,14 @@ on:
     paths: &ml-paths
       - "examples/model_lifecycle/**"
       - "tests/test_model_lifecycle.py"
+      - "scripts/handoff.py"
+      # The candidates, the releases and the production pointer: the handoff contract.
+      - "models/**"
       # The image is built from the lock only. The Dev workflow checks that the lock
       # still matches the requirement files.
       - "requirements.lock"
       - "Dockerfile"
+      - "compose.yaml"
       - ".dockerignore"
       - "Makefile"
       - ".github/workflows/ci-data-ml.yml"
@@ -18,8 +33,15 @@ on:
     branches: [main]
     paths: *ml-paths
 
-  # A button in the Actions tab, to run the workflow manually.
+  # A button in the Actions tab: train a model and publish it as a candidate.
   workflow_dispatch:
+    inputs:
+      run:
+        description: "Name of the training run, like exp-7"
+        required: true
+      version:
+        description: "Version to publish it as, like v7"
+        required: true
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
@@ -29,7 +51,9 @@ permissions:
   contents: read
 
 jobs:
-  model:
+  checks:
+    # Fast checks on every change. No model is kept.
+    if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -41,3 +65,40 @@ jobs:
 
       - name: Run the Data/ML tests in the train image
         run: make test-ml
+
+      # Proves that the training code runs from start to end. The result is thrown away.
+      - name: Run a short training as a smoke test
+        run: make train RUN=smoke-${{ github.sha }}
+
+  train:
+    # The real training. It starts only when a person asks for it.
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      # Inputs go through the environment, never straight into a command line.
+      RUN_NAME: ${{ inputs.run }}
+      VERSION_NAME: ${{ inputs.version }}
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Train and evaluate the model
+        run: make train RUN="$RUN_NAME"
+
+      # Only a model that passes the checks becomes a candidate.
+      # Nothing is selected for production here.
+      - name: Publish it as a candidate
+        run: make publish VERSION="$VERSION_NAME" RUN="$RUN_NAME"
+
+      - name: Check the candidate in the model store
+        run: make gate VERSION="$VERSION_NAME"
+
+      # A person downloads the file and opens a pull request with it.
+      - name: Keep the candidate file
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: candidate
+          path: models/candidates/
