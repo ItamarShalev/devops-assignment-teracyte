@@ -1,4 +1,5 @@
-# Dev's delivery path: the API, the worker, the analysis steps and the Terraform configuration.
+# Dev's delivery path: the API, the worker and the analysis steps.
+# The checks of the Terraform storage configuration are added in the storage stage.
 # The build, test and run steps are make targets, the same ones a developer runs.
 name: ci-core-dev
 
@@ -11,8 +12,10 @@ on:
       - "tests/**"
       - "requirements-local.txt"
       - "requirements.lock"
-      # The model versions and the production pointer: the handoff contract with Data/ML.
-      - "models/**"
+      # What Dev consumes from Data/ML: the releases and the production pointer.
+      # A new candidate does not start this workflow, so it never rebuilds the API.
+      - "models/releases/**"
+      - "models/production.env"
       - "Dockerfile"
       - "compose.yaml"
       - ".dockerignore"
