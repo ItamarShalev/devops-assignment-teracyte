@@ -5,6 +5,10 @@ RUNTIME_IMAGE ?= teracyte-runtime
 TRAIN_IMAGE   ?= teracyte-train
 # The experiment that "analysis" writes and "smoke" reads.
 EXPERIMENT ?= demo-local
+# The host port of the API. Compose reads the same variable, so it is exported.
+API_PORT ?= 8000
+export API_PORT
+API_URL := http://127.0.0.1:$(API_PORT)
 COMPOSE := docker compose
 # One-shot commands run in the analysis service: same image, same data volume.
 RUN := $(COMPOSE) run --rm analysis
@@ -44,11 +48,11 @@ analysis: ## Run the analysis once. EXPERIMENT=<id> names the run
 	$(RUN) python -m scripts.run_local --experiment-id $(EXPERIMENT)
 
 smoke: ## Check the API results and a Celery export for EXPERIMENT
-	curl --fail --silent http://127.0.0.1:8000/experiments/$(EXPERIMENT)/results
+	curl --fail --silent $(API_URL)/experiments/$(EXPERIMENT)/results
 	@echo
 	# Remove an old report first, so the file found below was written by this export.
 	$(COMPOSE) exec -T worker rm -f data/objects/reports/$(EXPERIMENT).json
-	curl --fail --silent -X POST http://127.0.0.1:8000/experiments/$(EXPERIMENT)/exports
+	curl --fail --silent -X POST $(API_URL)/experiments/$(EXPERIMENT)/exports
 	@echo
 	# Poll for the report, up to 30 seconds.
 	for attempt in $$(seq 1 30); do \
