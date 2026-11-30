@@ -15,6 +15,12 @@
 #      downloads the model, checks it, and opens a pull request with the candidate file.
 name: ci-data-ml
 
+# A training run gets its own title in the Actions list, so it is easy to find.
+# Other runs keep the default title: an empty value means "use the default".
+run-name: >-
+  ${{ github.event_name == 'workflow_dispatch'
+  && format('train {0} as {1}', inputs.run, inputs.version) || '' }}
+
 on:
   pull_request:
     paths: &ml-paths
