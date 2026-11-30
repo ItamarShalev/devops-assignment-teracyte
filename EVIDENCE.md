@@ -682,3 +682,279 @@ The run on `main` at the same commit:
 https://github.com/ItamarShalev/devops-assignment-teracyte/actions/runs/46450773862
 
 The clone and its data volume were deleted after this run.
+
+## Stage 3: model handoff between Data/ML and Dev
+
+This stage has two parts. Part A is the handoff on one machine, command by command. Part B is the same
+flow through CI/CD on GitHub, with a real pull request or run for every step.
+
+### Part A: the handoff on one machine
+
+Date: 2026-12-01. Machine: WSL 2. A fresh clone of `main` at commit `cea81e1`, in a new folder, with a new
+Compose project and empty volumes. Lines that only show a command being built or started, and the lines
+that each analysis step prints per image, are cut and marked with `[...]`. Before these commands:
+`make up` and `make fixtures`. Production named `v2` when the run started.
+
+#### 1. Train and evaluate: the benchmark
+
+```bash
+make train RUN=exp-3; echo "exit code: $?"
+```
+
+```text
+[...]
+{"baseline_test_mse": 2.6468672472, "dataset": "synthetic-linear-v1", "seed": 2026, "test_mse": 0.000111415, "test_rows": 64, "train_rows": 128}
+exit code: 0
+```
+
+The benchmark: the test MSE of the model is 0.000111415. The baseline, which always predicts the mean,
+gets 2.6468672472.
+
+#### 2. Publish: a candidate with its handoff metadata
+
+```bash
+make publish VERSION=v3 RUN=exp-3; echo "exit code: $?"
+```
+
+```text
+[...]
+cat models/candidates/v3.json
+{
+  "version": "v3",
+  "run": "exp-3",
+  "artifact": "v3/model.json",
+  "sha256": "40bfe02753cb2b202f626f9d672dc49be7f780d7b17542cb9b8986604d48b10f",
+  "format": "toy-linear-v1",
+  "input": "array of shape (n, 2), columns: feature_a, feature_b",
+  "output": "vector of shape (n,), one prediction per row",
+  "evaluation": {
+    "baseline_test_mse": 2.6468672472,
+    "dataset": "synthetic-linear-v1",
+    "seed": 2026,
+    "test_mse": 0.000111415,
+    "test_rows": 64,
+    "train_rows": 128
+  }
+}
+exit code: 0
+```
+
+This file is the handoff: the version, where the artifact is, its digest, what goes in and out, and the
+evaluation. Before it is written, the tool loads the model with the supplied `load_model` and predicts
+with the supplied `predict`. Publishing selected nothing: the pointer still named `v2`.
+
+#### 3. Rejected handoff: the score is over the limit
+
+```bash
+make publish VERSION=v4 RUN=exp-3 MAX_MSE=0.00001; echo "exit code: $?"
+ls models/candidates
+```
+
+```text
+[...]
+test MSE 0.000111415 is above the limit 1e-05
+make: *** [Makefile:160: publish] Error 1
+exit code: 2
+v3.json
+```
+
+The model was refused before it became a candidate: there is no `v4.json`.
+
+#### 4. Rejected handoff: the file in the store was changed
+
+One byte was added to `/model-store/v3/model.json`. Then:
+
+```bash
+make promote VERSION=v3; echo "exit code: $?"
+git status --short models
+cat models/production.env
+```
+
+```text
+[...]
+digest mismatch: the metadata says 40bfe02753cb2b202f626f9d672dc49be7f780d7b17542cb9b8986604d48b10f, the file is c4677ae3794cbeae5a61746b28936556378bc3bc7bacc20594badfd3106a9576
+make: *** [Makefile:173: promote] Error 1
+exit code: 2
+?? models/candidates/
+MODEL_VERSION=v2
+MODEL_ARTIFACT=v2/model.json
+MODEL_SHA256=40bfe02753cb2b202f626f9d672dc49be7f780d7b17542cb9b8986604d48b10f
+```
+
+The gate refused the version before it was selected. The pointer did not change: production still
+named `v2`. The byte was then removed again.
+
+#### 5. Promotion
+
+```bash
+make promote VERSION=v3; echo "exit code: $?"
+git status --short models
+```
+
+```text
+[...]
+cat models/production.env
+MODEL_VERSION=v3
+MODEL_ARTIFACT=v3/model.json
+MODEL_SHA256=40bfe02753cb2b202f626f9d672dc49be7f780d7b17542cb9b8986604d48b10f
+exit code: 0
+ M models/production.env
+?? models/releases/v3.json
+```
+
+The gate passed, so the pointer names `v3` and its version file moved from `candidates` to `releases`.
+These are two changes in the working folder. A person commits them and opens a pull request; that review
+is the approval. Here they were not committed: this `v3` was only for this run.
+
+#### 6. The selected digest in the pipeline results
+
+```bash
+make verify MODEL=production; echo "exit code: $?"
+```
+
+```text
+[...]
+experiment: verify-20261130-221519-0160
+model: /model-store/v3/model.json
+expected model digest: 40bfe02753cb2b202f626f9d672dc49be7f780d7b17542cb9b8986604d48b10f
+[...]
+PASS  analysis time: 11.9 s, the limit is 180 s
+PASS  PostgreSQL rows: found ['image-001', 'image-002', 'image-003', 'image-004', 'image-005']
+PASS  model digest: expected 40bfe02753cb2b202f626f9d672dc49be7f780d7b17542cb9b8986604d48b10f, found ['40bfe02753cb2b202f626f9d672dc49be7f780d7b17542cb9b8986604d48b10f']
+PASS  metric values: foreground_fraction in 0..1, mean_intensity in 0..255
+PASS  MongoDB status: found COMPLETED
+PASS  MongoDB result_count: found 5
+exit code: 0
+```
+
+```bash
+make analysis MODEL=v3 EXPERIMENT=with-v3
+docker compose exec -T postgres psql -U starter -d experiments -c "SELECT experiment_id, count(*), min(model_sha256) AS model_sha256 FROM image_metrics WHERE experiment_id = 'with-v3' GROUP BY experiment_id;"
+```
+
+```text
+[...]
+{"experiment_id": "with-v3", "image_count": 5, "status": "COMPLETED"}
+ experiment_id | count |                           model_sha256
+---------------+-------+------------------------------------------------------------------
+ with-v3       |     5 | 40bfe02753cb2b202f626f9d672dc49be7f780d7b17542cb9b8986604d48b10f
+(1 row)
+```
+
+The analysis ran with the selected model, chosen by a flag, and its digest is in all five result rows.
+All versions here have the same digest, because they come from the same training code and data. The
+image step is a mock: it records the digest of the model and does not use its weights, so this shows
+selection and not accuracy.
+
+The clone and its volumes were deleted after this run.
+
+### Part B: the same flow in CI/CD
+
+Date: 2026-11-30 and 2026-12-01. The flow below took version `v2` from training to production on GitHub.
+Every step has a real run or pull request in this repository.
+
+| Step | Who starts it | What runs | Example |
+|---|---|---|---|
+| 1. Train, publish, upload a candidate | a person, with the button | job `train` of `ci-data-ml` | [run 46521701094](https://github.com/ItamarShalev/devops-assignment-teracyte/actions/runs/46521701094) |
+| 2. Propose the candidate | a person: a pull request with `models/candidates/v2.json` | `ci-data-ml` only | pull request 14, [run](https://github.com/ItamarShalev/devops-assignment-teracyte/actions/runs/46521930752) |
+| 3. Promote | a person: `make promote VERSION=v2`, then a pull request | both workflows | pull request 17, [data-ml](https://github.com/ItamarShalev/devops-assignment-teracyte/actions/runs/46523309524), [core-dev](https://github.com/ItamarShalev/devops-assignment-teracyte/actions/runs/46523309713) |
+| 4. Mark the release | the merge of step 3 | job `release` of `ci-data-ml` | [run 46523956972](https://github.com/ItamarShalev/devops-assignment-teracyte/actions/runs/46523956972) |
+
+#### Step 1: the `train` job
+
+Started from the Actions tab with `run=exp-2` and `version=v2`.
+
+```bash
+gh run view 46521701094 --json jobs --jq '.jobs[]|select(.name=="train")|.steps[]|"\(.name): \(.conclusion)"'
+gh release list
+```
+
+```text
+Set up job: success
+Check out the code: success
+Train and evaluate the model: success
+Publish it as a candidate: success
+Check the candidate in the model store: success
+Upload the candidate to the shared model store: success
+Collect the model and its evaluation: success
+Keep the candidate file, the model and its evaluation: success
+Post Check out the code: success
+Complete job: success
+Model v2	Pre-release	model-v2	2026-11-30T21:55:42Z
+Model v1	Latest	model-v1	2026-11-30T19:43:10Z
+```
+
+The job ran the same `make` targets as Part A. The model is in the shared model store as a pre-release.
+Nothing was selected for production.
+
+#### Step 2: a pull request with only the candidate file
+
+Only `ci-data-ml` ran. From the log of its `checks` job, step "Download every candidate and check it":
+
+```text
+mkdir -p data/downloads/v2
+gh release download model-v2 --dir data/downloads/v2 --clobber
+folder=$(realpath "${FROM:-data/downloads/v2}"); \
+docker compose run --rm --volume "$folder":/download:ro train \
+	python -m scripts.handoff install --version v2 --source /download
+{
+  "version": "v2",
+  "gate": "passed",
+  "artifact": "v2/model.json",
+  "sha256": "40bfe02753cb2b202f626f9d672dc49be7f780d7b17542cb9b8986604d48b10f",
+  "test_mse": 0.000111415,
+  "max_mse": 0.001,
+  "installed": true
+}
+```
+
+The runner started with an empty store. It downloaded the model and checked it against the digest in the
+candidate file. The API image was not built.
+
+#### Step 3: the promotion pull request
+
+Both workflows ran. From the log of the `app` job of `ci-core-dev`, step "Verify the analysis with the
+production model":
+
+```text
+PASS  analysis time: 13.2 s, the limit is 180 s
+PASS  PostgreSQL rows: found ['image-001', 'image-002', 'image-003', 'image-004', 'image-005']
+PASS  model digest: expected 40bfe02753cb2b202f626f9d672dc49be7f780d7b17542cb9b8986604d48b10f, found ['40bfe02753cb2b202f626f9d672dc49be7f780d7b17542cb9b8986604d48b10f']
+PASS  metric values: foreground_fraction in 0..1, mean_intensity in 0..255
+PASS  MongoDB status: found COMPLETED
+PASS  MongoDB result_count: found 5
+```
+
+Dev's checks ran the analysis with the model that the pull request selects, before it was merged.
+
+#### Step 4: after the merge
+
+```bash
+gh run view 46523956972 --json jobs --jq '.jobs[]|"\(.name): \(.conclusion)"'
+gh release list
+```
+
+```text
+checks: success
+train: skipped
+release: success
+Model v2	Latest	model-v2	2026-11-30T21:55:42Z
+Model v1		model-v1	2026-11-30T19:43:10Z
+```
+
+The shared model store now says the same as Git: `v2` is the release that production uses.
+
+#### Which workflow owns which change
+
+| Kind of change | Pull request | `ci-core-dev` | `ci-data-ml` | Run |
+|---|---|---|---|---|
+| Application: one comment in `services/api/main.py` | 15 | ran | - | [core-dev](https://github.com/ItamarShalev/devops-assignment-teracyte/actions/runs/46521984129) |
+| Analysis: one comment in `pipelines/steps/preprocess/run.py` | 16 | ran | - | [core-dev](https://github.com/ItamarShalev/devops-assignment-teracyte/actions/runs/46522006115) |
+| Training | none, from the button | - | job `train` | [data-ml](https://github.com/ItamarShalev/devops-assignment-teracyte/actions/runs/46521701094) |
+| Model-only publication | 14 | - | ran | [data-ml](https://github.com/ItamarShalev/devops-assignment-teracyte/actions/runs/46521930752) |
+| Shared: handoff tool, Makefile, Compose, workflows | 11 | ran | ran | [core-dev](https://github.com/ItamarShalev/devops-assignment-teracyte/actions/runs/46521286591), [data-ml](https://github.com/ItamarShalev/devops-assignment-teracyte/actions/runs/46521286637) |
+
+Pull requests 15 and 16 were routing demonstrations. Each changed one comment line and was closed without
+a merge, so no code of Dev changed. The runs of pull request 11 are the ones on `main` after its merge.
+A pull request that changes only the training code was not opened; the row for training shows the job
+that trains.
