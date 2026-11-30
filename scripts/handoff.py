@@ -19,6 +19,8 @@ STORE: Path = Path(os.getenv("MODEL_STORE", "/model-store"))
 RUNS: Path = STORE / "_runs"
 # The two files that the supplied training code writes.
 FILES: tuple[str, str] = ("model.json", "evaluation.json")
+# The candidate files that are kept in Git, one per published version.
+CANDIDATES: Path = Path(os.getenv("MODEL_CANDIDATES", "models/candidates"))
 
 
 class HandoffError(Exception):
@@ -126,6 +128,74 @@ class Publish(Command):
             "input": "array of shape (n, 2), columns: " + ", ".join(model["feature_names"]),
             "output": "vector of shape (n,), one prediction per row",
             "evaluation": json.loads((target / "evaluation.json").read_text()),
+        }
+
+
+class Gate(Command):
+    """Check a published version before Dev may use it."""
+
+    def short_help(self) -> str:
+        return "check a published version before it can be used"
+
+    def help(self) -> str:
+        return (
+            "Check that the published file is the one in the metadata, that the supplied loader "
+            "accepts it, that it predicts in the agreed shape, and that the score recorded at "
+            "training time is within the limit. Cheap checks are computed again; the score is "
+            "trusted, because the digest proves it is the same file."
+        )
+
+    def add_arguments(self, parser: ArgumentParser) -> None:
+        super().add_arguments(parser)
+        parser.add_argument(
+            "--max-mse", type=float, default=0.001, help="the highest test MSE that is accepted"
+        )
+
+    def run(self, args: Namespace) -> dict:
+        return self.gate(args.version, args.max_mse)
+
+    def gate(self, version: str, max_mse: float) -> dict:
+        """Run the four checks. Raise HandoffError at the first one that fails."""
+        self.check_name(version)
+        candidate: Path = CANDIDATES / f"{version}.json"
+        if not candidate.is_file():
+            raise HandoffError(f"no candidate file {candidate}: publish the version first")
+        metadata: dict = json.loads(candidate.read_text())
+        artifact: Path = STORE / metadata["artifact"]
+        if not artifact.is_file():
+            raise HandoffError(f"{artifact} is not in the model store")
+
+        # 1. Cheap, so computed again: the file is the one that was published.
+        actual_sha256: str = self.sha256_of_file(artifact)
+        if actual_sha256 != metadata["sha256"]:
+            raise HandoffError(
+                f"digest mismatch: the metadata says {metadata['sha256']}, "
+                f"the file is {actual_sha256}"
+            )
+
+        # 2 and 3. Cheap: the supplied loader accepts the file and it predicts in the agreed shape.
+        # Imported here because only the train image holds the training example.
+        from examples.model_lifecycle.train import load_model, make_dataset, predict
+
+        try:
+            model: dict = load_model(artifact)
+            _, _, features, _ = make_dataset()
+            predictions = predict(model, features)
+        except ValueError as error:
+            raise HandoffError(f"the model does not load or predict: {error}") from error
+        if predictions.shape != (len(features),):
+            raise HandoffError(f"wrong output shape: {predictions.shape}")
+
+        # 4. Expensive in real life, so trusted: the score recorded when the model was trained.
+        test_mse: float = metadata["evaluation"]["test_mse"]
+        if test_mse > max_mse:
+            raise HandoffError(f"test MSE {test_mse} is above the limit {max_mse}")
+        return {
+            "version": version,
+            "gate": "passed",
+            "sha256": actual_sha256,
+            "test_mse": test_mse,
+            "max_mse": max_mse,
         }
 
 
