@@ -229,8 +229,8 @@ download: check-names build-ml ## Get VERSION, or VERSION=production, into the m
 	@test -z "$$FROM" || { test -f "$$FROM/model.json" && test -f "$$FROM/evaluation.json"; } \
 		|| { echo "FROM must be a folder with model.json and evaluation.json"; exit 1; }
 	@test -n "$$FROM" || $(MAKE) --no-print-directory fetch
+	# The gate runs on the downloaded file first. Only a file that matches the digest in Git
+	# goes into the store, so a bad download never replaces a good version.
 	folder=$$(realpath "$${FROM:-$(FETCHED)}"); \
-	$(COMPOSE) run --rm --volume "$$folder":/download:ro train sh -c \
-		"mkdir -p /model-store/$(WANTED) && cp /download/*.json /model-store/$(WANTED)/"
-	# A downloaded file is trusted only after it matches the digest in Git.
-	$(HANDOFF) gate --version $(WANTED)
+	$(COMPOSE) run --rm --volume "$$folder":/download:ro train \
+		python -m scripts.handoff install --version $(WANTED) --source /download
