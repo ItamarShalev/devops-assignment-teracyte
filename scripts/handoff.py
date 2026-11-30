@@ -1,0 +1,156 @@
+"""Model handoff between Data/ML and Dev: publish a trained model with its metadata.
+
+Runs in the train image. The model store is a folder; MODEL_STORE says where it is.
+"""
+
+import hashlib
+import json
+import os
+import re
+import shutil
+import sys
+from abc import ABC, abstractmethod
+from argparse import ArgumentParser, Namespace
+from pathlib import Path
+
+# Where published models live: a volume here, object storage in the cloud.
+STORE: Path = Path(os.getenv("MODEL_STORE", "/model-store"))
+# Where "make train" writes: one folder per training run.
+RUNS: Path = STORE / "_runs"
+# The two files that the supplied training code writes.
+FILES: tuple[str, str] = ("model.json", "evaluation.json")
+
+
+class HandoffError(Exception):
+    """A handoff step failed. The message says why."""
+
+
+class Command(ABC):
+    """One handoff command. A subclass gives its help texts, its arguments and what it does."""
+
+    # Every subclass adds itself here when it is defined.
+    registry: list[type["Command"]] = []
+
+    def __init_subclass__(cls, **kwargs: object) -> None:
+        super().__init_subclass__(**kwargs)
+        Command.registry.append(cls)
+
+    @property
+    def name(self) -> str:
+        """The command name: the class name in snake_case, so PromoteModel is promote_model."""
+        return re.sub(r"(?<!^)(?=[A-Z])", "_", type(self).__name__).lower()
+
+    @abstractmethod
+    def short_help(self) -> str:
+        """One line, shown in the list of commands."""
+
+    @abstractmethod
+    def help(self) -> str:
+        """The full explanation, shown by "<command> --help"."""
+
+    def add_arguments(self, parser: ArgumentParser) -> None:
+        """Add the arguments of this command. Every command takes a version."""
+        # Every argument is a named flag, so a command line reads without knowing the order.
+        parser.add_argument("--version", required=True, help="the release name, like v1")
+
+    @abstractmethod
+    def run(self, args: Namespace) -> dict:
+        """Do the work and return the result. Print nothing; raise HandoffError on failure."""
+
+    @staticmethod
+    def check_name(name: str) -> None:
+        """A version or a run becomes a folder name, so only simple names are allowed."""
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", name):
+            raise HandoffError(f"invalid name: {name}")
+
+    @staticmethod
+    def sha256_of_file(path: Path) -> str:
+        """Return the SHA-256 of a file, read in chunks so a large model does not fill memory."""
+        digest = hashlib.sha256()
+        with path.open("rb") as file:
+            for chunk in iter(lambda: file.read(1024 * 1024), b""):
+                digest.update(chunk)
+        return digest.hexdigest()
+
+
+class Publish(Command):
+    """Copy the staged model to its own version folder and print the handoff metadata."""
+
+    def short_help(self) -> str:
+        return "publish the staged model as a version and print its metadata"
+
+    def help(self) -> str:
+        return (
+            "Copy model.json and evaluation.json of one training run to a folder named after "
+            "the version, and print the handoff metadata as JSON. A version never changes: "
+            "publishing the same model again is fine, another model under the same version is "
+            "refused. Publishing does not select the model for production."
+        )
+
+    def add_arguments(self, parser: ArgumentParser) -> None:
+        super().add_arguments(parser)
+        parser.add_argument("--run", required=True, help="the training run to publish")
+
+    def run(self, args: Namespace) -> dict:
+        return self.publish(args.version, args.run)
+
+    def publish(self, version: str, run: str) -> dict:
+        """Copy the files of one training run to the version folder and return the metadata."""
+        self.check_name(version)
+        self.check_name(run)
+        source: Path = RUNS / run
+        for name in FILES:
+            if not (source / name).is_file():
+                raise HandoffError(f"{name} is missing in {source}: run the training first")
+        target: Path = STORE / version
+        source_sha256: str = self.sha256_of_file(source / "model.json")
+        if target.exists():
+            # A version never changes. The same bytes again are fine; other bytes are refused.
+            if self.sha256_of_file(target / "model.json") != source_sha256:
+                raise HandoffError(
+                    f"version {version} already holds another model: use a new version"
+                )
+        else:
+            target.mkdir(parents=True)
+            for name in FILES:
+                shutil.copy2(source / name, target / name)
+        model: dict = json.loads((target / "model.json").read_text())
+        return {
+            "version": version,
+            # The training run this version was published from.
+            "run": run,
+            # Relative to the store, so moving the store changes only MODEL_STORE.
+            "artifact": f"{version}/model.json",
+            "sha256": source_sha256,
+            "format": model["format"],
+            "input": "array of shape (n, 2), columns: " + ", ".join(model["feature_names"]),
+            "output": "vector of shape (n,), one prediction per row",
+            "evaluation": json.loads((target / "evaluation.json").read_text()),
+        }
+
+
+def main() -> None:
+    parser = ArgumentParser(description=__doc__)
+    subparsers = parser.add_subparsers(dest="command", required=True)
+    # Every subclass of Command is a command: no list to keep up to date.
+    for command in (command_class() for command_class in Command.registry):
+        command_parser = subparsers.add_parser(
+            command.name, help=command.short_help(), description=command.help()
+        )
+        command.add_arguments(command_parser)
+        # Remember which object handles this command.
+        command_parser.set_defaults(handler=command)
+    args = parser.parse_args()
+
+    # Only this function prints and exits. The commands return a result or raise an error,
+    # so another command or other code can call them.
+    try:
+        result: dict = args.handler.run(args)
+    except HandoffError as error:
+        sys.exit(str(error))
+    # The result goes to standard output as JSON; the Makefile saves it into the repository.
+    print(json.dumps(result, indent=2))
+
+
+if __name__ == "__main__":
+    main()
