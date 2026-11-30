@@ -22,6 +22,23 @@ MODEL_FLAG := $(if $(MODEL),--model $(MODEL))
 # A digest that no real file has. "verify-fail" uses it as the expected value.
 WRONG_SHA256 := 0000000000000000000000000000000000000000000000000000000000000000
 
+# ---- Safe names ----
+
+# VERSION, RUN, MODEL and EXPERIMENT become parts of paths and of command lines, so only simple
+# names are allowed: the same rule as check_name in scripts/handoff.py.
+# The check reads the values from the environment and never pastes them into a command,
+# so a value such as "a;id" cannot run anything. It is the first step of every target
+# that uses one of these names.
+.PHONY: check-names
+check-names:
+	@for value in "$$VERSION" "$$RUN" "$$MODEL" "$$EXPERIMENT"; do \
+		case "$$value" in \
+			*[!A-Za-z0-9._-]*|[!A-Za-z0-9]*) \
+				echo "invalid name: use only letters, digits, dot, dash and underscore"; \
+				exit 1;; \
+		esac; \
+	done
+
 # ---- Help ----
 
 # The names below are commands, not files that make should look for.
@@ -80,10 +97,10 @@ down: ## Stop everything. The data volume is kept
 fixtures: build-dev ## Generate the five test images and the mock model, inside a container
 	$(IN_ANALYSIS) python -m scripts.generate_mock_data
 
-analysis: build-dev ## Run the analysis once. EXPERIMENT=<id> names the run
+analysis: check-names build-dev ## Run the analysis once. EXPERIMENT=<id> names the run
 	$(IN_ANALYSIS) python -m scripts.run_local --experiment-id $(EXPERIMENT)
 
-smoke: ## Check the API results and a Celery export for EXPERIMENT
+smoke: check-names ## Check the API results and a Celery export for EXPERIMENT
 	curl --fail --silent $(API_URL)/experiments/$(EXPERIMENT)/results
 	@echo
 	# Remove an old report first, so the file found below was written by this export.
@@ -101,14 +118,14 @@ smoke: ## Check the API results and a Celery export for EXPERIMENT
 # ---- Verify an experiment ----
 
 .PHONY: verify verify-fail verify-timeout
-verify: build-dev ## Run one analysis and verify its results in PostgreSQL and MongoDB
+verify: check-names build-dev ## Run one analysis and verify its results in PostgreSQL and MongoDB
 	$(IN_ANALYSIS) python -m tests.e2e_verify $(MODEL_FLAG)
 
-verify-fail: build-dev ## Prove the check can fail: a wrong expected digest must give exit code 1
+verify-fail: check-names build-dev ## Prove the check can fail: a wrong digest must exit with 1
 	$(IN_ANALYSIS) python -m tests.e2e_verify $(MODEL_FLAG) --expected-sha256 $(WRONG_SHA256); \
 	code=$$?; echo "exit code: $$code"; test $$code -eq 1
 
-verify-timeout: build-dev ## Prove the time limit works: a one-second limit must give exit code 3
+verify-timeout: check-names build-dev ## Prove the time limit works: one second must exit with 3
 	$(IN_ANALYSIS) python -m tests.e2e_verify $(MODEL_FLAG) --timeout 1; \
 	code=$$?; echo "exit code: $$code"; test $$code -eq 3
 
@@ -130,12 +147,12 @@ LIMIT_FLAG := $(if $(MAX_MSE),--max-mse $(MAX_MSE))
 .PHONY: train publish gate promote
 # RUN names one training run. It has no default, so two runs never overwrite each other
 # by accident, and "publish" always says which run it takes.
-train: build-ml ## Train and evaluate the toy model as RUN, into the model store
+train: check-names build-ml ## Train and evaluate the toy model as RUN, into the model store
 	@test -n "$(RUN)" || { echo "usage: make train RUN=exp-1"; exit 1; }
 	$(COMPOSE) run --rm train \
 		python -m examples.model_lifecycle.train --output-dir /model-store/_runs/$(RUN)
 
-publish: build-ml ## Make the model of RUN the candidate VERSION, if it passes the checks
+publish: check-names build-ml ## Make the model of RUN the candidate VERSION, if it passes
 	@test -n "$(VERSION)" && test -n "$(RUN)" \
 		|| { echo "usage: make publish VERSION=v1 RUN=exp-1"; exit 1; }
 	mkdir -p models/candidates
@@ -145,11 +162,11 @@ publish: build-ml ## Make the model of RUN the candidate VERSION, if it passes t
 	mv $(CANDIDATE).tmp $(CANDIDATE)
 	cat $(CANDIDATE)
 
-gate: build-ml ## Check that VERSION in the model store is still what was published
+gate: check-names build-ml ## Check that VERSION in the model store is still what was published
 	@test -n "$(VERSION)" || { echo "usage: make gate VERSION=v1"; exit 1; }
 	$(HANDOFF) gate --version $(VERSION) $(LIMIT_FLAG)
 
-promote: build-ml ## Select VERSION for production, only if it passes the gate
+promote: check-names build-ml ## Select VERSION for production, only if it passes the gate
 	@test -n "$(VERSION)" || { echo "usage: make promote VERSION=v1"; exit 1; }
 	# Write to a temporary file first: a version that fails the gate leaves the pointer untouched.
 	$(HANDOFF) promote --version $(VERSION) $(LIMIT_FLAG) > $(POINTER).tmp \
@@ -168,7 +185,7 @@ promote: build-ml ## Select VERSION for production, only if it passes the gate
 # The store shows the state too: a candidate is a pre-release, a release is a full release.
 # In the cloud this is object storage; only these three targets change.
 .PHONY: upload download mark-release
-upload: build-ml ## Upload VERSION to the shared model store (GitHub Releases)
+upload: check-names build-ml ## Upload VERSION to the shared model store (GitHub Releases)
 	@test -f "$(CANDIDATE)" || test -f "$(RELEASE)" \
 		|| { echo "$(VERSION) is not a candidate or a release: publish it first"; exit 1; }
 	# Only a file that still matches its digest is uploaded.
@@ -185,7 +202,7 @@ mark-release: ## Mark the production release as a full release in the shared mod
 	version=$$(sed -n 's/^MODEL_VERSION=//p' $(POINTER)); \
 	gh release edit model-$$version --prerelease=false --latest
 
-download: build-ml ## Download VERSION (or VERSION=production) into the local model store
+download: check-names build-ml ## Download VERSION, or VERSION=production, into the model store
 	@test -n "$(VERSION)" || { echo "usage: make download VERSION=v1 or VERSION=production"; exit 1; }
 	# "production" means the release named in the pointer file.
 	version=$(VERSION); \
