@@ -534,8 +534,12 @@ cpus=2 exit=0 seconds=11.8 peak_mb=169 cpu_seconds=14.3 throttled_seconds=28.1
 cpus=1 exit=0 seconds=13.8 peak_mb=169 cpu_seconds=13.4 throttled_seconds=32.2
 ```
 
-One run is about 13 CPU-seconds of work, and the time is about the same with 1, 2 or 4 CPUs.
-These are single runs, so differences of a second or two are noise.
+The column to read is `seconds`: the time is about the same with 1, 2 or 4 CPUs. These are single
+runs, so differences of a second or two are noise. `peak_mb` is in units of 1,000,000 bytes and comes
+from a different run than the table above.
+
+The Dev workflow also passed with these limits on a GitHub-hosted runner, in pull request 9:
+https://github.com/ItamarShalev/devops-assignment-teracyte/actions/runs/46442744236
 
 ### Shutdown
 
