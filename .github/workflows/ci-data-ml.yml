@@ -62,7 +62,7 @@ jobs:
       - name: Check out the code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # Nothing after the checkout talks to GitHub, so the token is not kept on disk.
+          # Later steps get the token only through GH_TOKEN, so it is not kept in .git/config.
           persist-credentials: false
 
       - name: Run the Data/ML tests in the train image
@@ -137,8 +137,16 @@ jobs:
         run: make gate VERSION="$VERSION_NAME"
 
       # A candidate is a pre-release in the shared model store. It is not selected for anything.
+      # This step is here and not in the Makefile on purpose: only CI writes to the store.
       - name: Upload the candidate to the shared model store
-        run: make upload VERSION="$VERSION_NAME"
+        run: |
+          folder="$(mktemp -d)"
+          for file in model.json evaluation.json; do
+            docker compose run --rm train cat "/model-store/$VERSION_NAME/$file" > "$folder/$file"
+          done
+          gh release create "model-$VERSION_NAME" "$folder/model.json" "$folder/evaluation.json" \
+            --prerelease --target "$GITHUB_SHA" --title "Model $VERSION_NAME" \
+            --notes "Model version $VERSION_NAME. Its details are in Git."
 
       # The task asks to retain useful logs. For a training run that is the model, its
       # evaluation and the candidate file. They are kept also when a step above failed.
@@ -180,6 +188,9 @@ jobs:
 
       - name: Mark the production release in the shared model store
         if: hashFiles('models/production.env') != ''
-        run: make mark-release
+        # Not a Makefile target on purpose: only CI writes to the store.
+        run: |
+          version="$(sed -n 's/^MODEL_VERSION=//p' models/production.env)"
+          gh release edit "model-$version" --prerelease=false --latest
         env:
           GH_TOKEN: ${{ github.token }}
