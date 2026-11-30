@@ -1,4 +1,55 @@
+# Shared by the application services: one image, the same addresses, the same data volume.
+x-app: &app
+  build:
+    context: .
+    target: runtime
+  image: teracyte-runtime
+  environment:
+    # Inside Compose a service is reached by its name and its internal port, not by localhost.
+    POSTGRES_URL: ${POSTGRES_URL:-postgresql://starter:starter@postgres:5432/experiments}
+    MONGO_URL: ${MONGO_URL:-mongodb://mongo:27017}
+    CELERY_BROKER_URL: ${CELERY_BROKER_URL:-redis://redis:6379/0}
+    CELERY_RESULT_BACKEND: ${CELERY_RESULT_BACKEND:-redis://redis:6379/1}
+  volumes:
+    # Generated data stays in a volume, outside the image layers.
+    - data:/app/data
+
 services:
+  api:
+    <<: *app
+    command: ["python", "-m", "uvicorn", "services.api.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    ports:
+      # Only this machine can reach the API: it has no authentication.
+      - "127.0.0.1:${API_PORT:-8000}:8000"
+    depends_on:
+      postgres: {condition: service_healthy}
+      mongo: {condition: service_healthy}
+      redis: {condition: service_healthy}
+    healthcheck:
+      # FastAPI serves this page by itself, so Dev's code needs no health endpoint.
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/openapi.json')"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  worker:
+    <<: *app
+    command: ["python", "-m", "celery", "-A", "services.api.tasks.celery_app", "worker", "--loglevel=INFO"]
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+    healthcheck:
+      # Asks the worker itself if it is alive.
+      test: ["CMD-SHELL", "python -m celery -A services.api.tasks.celery_app inspect ping -d celery@$$HOSTNAME"]
+      interval: 10s
+      timeout: 8s
+      retries: 10
+  analysis:
+    <<: *app
+    # A one-shot job: "docker compose up" skips it, "docker compose run analysis" starts it.
+    profiles: ["jobs"]
+    depends_on:
+      postgres: {condition: service_healthy}
+      mongo: {condition: service_healthy}
   postgres:
     image: postgres:16-alpine
     environment:
@@ -30,3 +81,5 @@ services:
       interval: 2s
       timeout: 2s
       retries: 30
+volumes:
+  data:
