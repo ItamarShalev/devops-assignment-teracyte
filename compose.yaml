@@ -60,6 +60,12 @@ services:
     <<: *app
     # A one-shot job: "docker compose up" skips it, "docker compose run analysis" starts it.
     profiles: ["jobs"]
+    volumes:
+      - data:/app/data
+      # Published models, read-only: Dev's analysis reads a model and can never change one.
+      - model-store:/model-store:ro
+      # The release files and the production pointer from Git, read-only.
+      - ./models:/app/models:ro
     depends_on:
       postgres: {condition: service_healthy}
       mongo: {condition: service_healthy}
