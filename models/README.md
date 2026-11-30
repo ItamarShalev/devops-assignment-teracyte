@@ -25,6 +25,15 @@ make verify MODEL=production          # run the analysis with it and check the d
 `make promote` only changes two files here: the pointer, and the place of the version file.
 A person then commits them and opens a pull request. That review is the approval.
 
+The commands above are the flow on one machine. For a version that goes to production, the
+model must also be in the shared store, or CI cannot download it and the pull request fails:
+
+1. Start the `train` job of `ci-data-ml` from the Actions tab, with a run name and a version.
+   It trains, publishes, and uploads the model as a candidate.
+2. Take the candidate file from the artifacts of that run, and open a pull request with it.
+3. `make download VERSION=<version>`, then `make promote VERSION=<version>`, and a second
+   pull request with the pointer and the moved version file.
+
 ## The shared model store
 
 The model files are shared through GitHub Releases, under names such as `model-v1`.
