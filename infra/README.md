@@ -200,8 +200,12 @@ terraform apply
 - **Two merges in a row:** a running apply is never cancelled, because it holds the lock on
   the state. Only one apply can wait behind it, and GitHub does not promise which one it
   keeps. If it keeps the older one, that run stops at the check above, and nothing is
-  applied. Then start the newest run of `ci-infra` again from the Actions tab: its commit is
-  the head of `main`, so it applies everything.
+  applied. The same happens when a change that does not touch `infra/` is merged right
+  after one that does: the apply sees a newer head and stops.
+- **The way out, in both cases:** start the workflow by hand. In the Actions tab choose
+  `ci-infra`, then "Run workflow" on `main`. That run is at the head of `main`, so it
+  applies everything. Started on another branch it stops, because only `main` may use the
+  `production` environment.
 - **Dependabot:** GitHub gives its pull requests no secrets, so a plan cannot sign in, and the
   job is skipped. After a merge the push comes from the person who merged, so the apply job
   looks at the author of the last commit of the push. The repository allows only rebase and
