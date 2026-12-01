@@ -1470,5 +1470,98 @@ Plan: 8 to add, 0 to change, 0 to destroy.
 throwaway resource group, with a trust subject that no job can match and without the role
 that can change the subscription. All of them passed, and the group was deleted after it.
 
-The apply after a merge, and the cleanup after it, are not recorded here yet: they happen
-only when this pull request is merged.
+### Part D: the merge applies, and the laptop cleans up (optional)
+
+Pull request 21 was merged with a rebase. The push to `main` started the job `apply`, in the
+environment `production`, with the identity that may change things:
+
+```bash
+gh run view 46574011851 --json conclusion,jobs --jq '"\(.conclusion) | " + ([.jobs[] | "\(.name): \(.conclusion)"] | join(", "))'
+```
+
+```text
+success | apply: success, plan: skipped
+```
+
+From the log of the job, [run 46574011851](https://github.com/ItamarShalev/devops-assignment-teracyte/actions/runs/46574011851).
+GitHub shows the subscription id as `***`:
+
+```text
+azurerm_resource_group.storage: Creation complete after 24s [id=/subscriptions/***/resourceGroups/rg-cellanalysis7c3dba01]
+azurerm_storage_account.main: Creation complete after 27s [id=/subscriptions/***/resourceGroups/rg-cellanalysis7c3dba01/providers/Microsoft.Storage/storageAccounts/cellanalysis7c3dba01]
+[...]
+Apply complete! Resources: 8 added, 0 changed, 0 destroyed.
+```
+
+Read back from Azure after the run:
+
+```bash
+az storage container-rm list --storage-account cellanalysis7c3dba01 --resource-group rg-cellanalysis7c3dba01 --output table --query '[].{name:name, publicAccess:publicAccess, hasImmutabilityPolicy:hasImmutabilityPolicy}'
+az storage account management-policy show --account-name cellanalysis7c3dba01 --resource-group rg-cellanalysis7c3dba01 --output tsv --query 'policy.rules[].name'
+```
+
+```text
+Name        PublicAccess    HasImmutabilityPolicy
+----------  --------------  -----------------------
+masks       None            False
+models      None            True
+raw-images  None            False
+work        None            False
+raw-images-cool-then-delete
+masks-delete
+```
+
+**The laptop sees what the CI job created.** Nothing was created from this machine since the
+cleanup of part B. The list comes from the shared state:
+
+```bash
+terraform state list
+```
+
+```text
+azurerm_resource_group.storage
+azurerm_storage_account.main
+azurerm_storage_container.this["masks"]
+azurerm_storage_container.this["models"]
+azurerm_storage_container.this["raw-images"]
+azurerm_storage_container.this["work"]
+azurerm_storage_container_immutability_policy.models
+azurerm_storage_management_policy.retention
+```
+
+**Cleanup from the laptop, of what CI created:**
+
+```bash
+terraform destroy -input=false -auto-approve -no-color -lock-timeout=5m
+```
+
+```text
+[...]
+azurerm_storage_management_policy.retention: Destruction complete after 3s
+azurerm_storage_container_immutability_policy.models: Destruction complete after 4s
+azurerm_storage_container.this["work"]: Destruction complete after 1s
+azurerm_storage_container.this["raw-images"]: Destruction complete after 1s
+azurerm_storage_container.this["masks"]: Destruction complete after 2s
+azurerm_storage_container.this["models"]: Destruction complete after 3s
+azurerm_storage_account.main: Destruction complete after 4s
+[...]
+azurerm_resource_group.storage: Destruction complete after 30s
+
+Destroy complete! Resources: 8 destroyed.
+```
+
+```bash
+az group exists --name rg-cellanalysis7c3dba01
+terraform state list | wc -l
+```
+
+```text
+false
+0
+```
+
+Nothing of the storage is left in Azure. The retention policy was removed first, as the
+decisions file says: the lock on the models does not stop a cleanup.
+
+Not shown anywhere in this stage: a lifecycle rule acting on a file. No file was stored, and
+a rule needs days to act.
