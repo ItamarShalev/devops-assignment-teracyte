@@ -916,6 +916,37 @@ It fits the one cluster of stage 4. Nothing here was deployed.
 | Quotas | a resource quota per namespace, and default limits for a pod that names none |
 | Expiry | finished jobs are removed after a set time; a namespace with no activity for some days is scaled to zero, and removed after more days |
 
+**Routing, in detail.**
+
+- **A request:** each namespace has a service named `api`. Inside the cluster its address is
+  `api.dev-a.svc.cluster.local`, and from a laptop the person opens it with
+  `kubectl port-forward -n dev-a svc/api 8000:8000`. There is no shared entry point that
+  routes by a header, so a request reaches only the namespace that was named.
+- **An analysis:** a job in the person's namespace, with their image and the flags
+  `--experiment-id`, `--model` and `--owner`. The owner is the name of the namespace, which
+  Kubernetes itself gives to the pod, so nobody types it. This is the same owner rule that
+  is built and shown locally.
+- **A training run:** the same, with the `train` image. The run is written under the
+  person's prefix in the working area.
+
+**Quota, as a first proposal.** It starts from the peaks measured in stage 1: API 110 MiB,
+worker 210 MiB, analysis 153 MiB.
+
+- A namespace may request 2 CPUs and 2 GiB in total, and use at most 4 CPUs and 4 GiB,
+  in at most 10 pods. It may not create a public load balancer.
+- A container that names no numbers gets 100m CPU and 128 MiB as its request, and 500m
+  and 512 MiB as its limit.
+- These numbers are a starting point. They were not tested under load.
+
+**Expiry, in detail.**
+
+- A finished job is removed after an hour, and a job that hangs is stopped after ten
+  minutes. Both are fields of the job itself.
+- A namespace carries a label with its last day. Kubernetes has no expiry for a namespace,
+  so a small scheduled job must delete the ones past their day. It is not written.
+- Files under a person's prefix need a lifecycle rule of their own. Stage 5 has no rule on
+  the working area yet.
+
 - **Why a namespace per person and not a cluster per person:** the control plane, the regular
   nodes and the databases are paid once. A namespace costs nothing when nothing runs in it.
 - **Why shared databases:** an idle database still costs money, and records are already kept

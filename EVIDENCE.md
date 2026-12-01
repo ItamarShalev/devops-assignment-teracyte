@@ -3,6 +3,18 @@
 Real commands and their real output, in the order they were run.
 Nothing is edited. Where a long output is shortened, the place is marked with `[...]`.
 
+| Part | What it shows |
+|---|---|
+| Stage 0 | the starter works as it was received, before any change |
+| Stage 1 | the containers: build, start, one analysis, the API and an export, two failures, the limits |
+| Stage 2 | the verifier: a pass, a failing check, the time limit |
+| Stage 3 | the model handoff, on one machine (part A) and through CI/CD (part B) |
+| Stage 4 | nothing: it is design and calculation, and is in the decisions file only |
+| Stage 5 | Terraform: the checks (A), a real deployment from a laptop (B), the plan of a pull request (C), the apply after a merge and the cleanup (D) |
+| Optional task: failure recovery | an analysis killed at two places, and retried |
+| Optional task: isolated development | two people at once on the same databases, and a refused id |
+| Final checks | every command of the run guide once, from a fresh clone |
+
 ## Stage 0: the starter as received, before any change
 
 Date: 2026-11-29. Machine: WSL 2.
