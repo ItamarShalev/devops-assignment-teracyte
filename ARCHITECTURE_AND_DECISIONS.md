@@ -797,45 +797,62 @@ match it.
 
 ## Optional task: failure recovery
 
-### One failure boundary, hit at the same place every time
+### Two failure boundaries, each hit at the same place every time
 
-- **The boundary:** the database step commits its rows to PostgreSQL and only then marks the
-  experiment `COMPLETED` in MongoDB. A process that dies between the two leaves rows without
-  a completed experiment. The supplied code marks this gap itself.
-- **How it is injected:** `tests/inject/sitecustomize.py`, a module that Python loads at
-  startup when its folder is on `PYTHONPATH`. In the one run that must fail, it kills the
-  process with `SIGKILL` at the moment the step tries to write `COMPLETED`.
-- **Why this way:** the kill lands at the exact line on every run, and no code of Dev changes.
-- **Alternatives:** a timed `kill` from outside, which lands at a different place each run;
-  stopping the MongoDB container, which is a network failure and not a dead process.
-- **Trade-off:** the test knows one detail of the step, that it writes the word `COMPLETED`.
-  If Dev renames the status, the injection stops firing, and the demo fails loudly at step 1.
+- **Boundary A, the gap between the databases:** the database step commits its rows to
+  PostgreSQL and only then marks the experiment `COMPLETED` in MongoDB. A process that dies
+  between the two leaves rows without a completed experiment. The supplied code marks this
+  gap itself.
+- **Boundary B, the middle of the analysis:** the process dies when the third image starts its
+  inference. Two images are done and three are not. This is what a Spot node that is taken
+  away looks like.
+- **How a failure is injected:** `tests/inject/sitecustomize.py`, a module that Python loads at
+  startup when its folder is on `PYTHONPATH`. Only in the run that must fail, it kills the
+  process with `SIGKILL` at the chosen place.
+- **Why this way:** the kill lands at the same line on every run, and the steps are not changed.
+- **Alternatives:** a timed `docker kill` from outside, which lands at a different place each
+  run; stopping the MongoDB container, which is a network failure and not a dead process.
+- **Trade-off:** the injection knows two details of the pipeline: the word `COMPLETED` and the
+  module name of the inference step. If either is renamed, the injection stops firing, and
+  the demo fails loudly at its first check.
 
 ### Why a retry is safe
 
 - **No duplicate rows:** the table's key is the experiment and the image, and the step writes
   with "insert, or update on conflict". A second write replaces the first.
+- **Rows are all or nothing:** the five rows are written in one transaction. A kill in the
+  middle of the writes leaves none of them.
 - **No false completion:** `COMPLETED` is the last thing written, so a failure before it
-  leaves `PENDING`. A full retry also resets the status and removes the old completion fields
-  before any image is processed.
-- **The order has one weak side:** during the gap, and after a failure, PostgreSQL holds rows
-  of an experiment that is not completed. A reader must check the status in MongoDB first.
-  The API endpoint for results reads only PostgreSQL. That is Dev's code, so it is written
-  here and not changed.
+  leaves `PENDING`. The database step also refuses to run when a result is missing (B3), and
+  a retry with the runner resets the status and removes the old completion fields first.
+- **The order has one weak side:** during the gap, and after a failure there, PostgreSQL holds
+  rows of an experiment that is not completed. A reader must check the status in MongoDB
+  first. The API endpoint for results reads only PostgreSQL; this is written here and not
+  changed, because it is the application of Dev.
 
 ### When a saved inference output may be used again
 
-- **The rule:** only when the experiment, the image and the model are the same. Each output
-  file records all three, the model as its SHA-256, so the check needs no other source.
-- **A changed model** makes every saved output invalid: the digest no longer matches, and
-  everything is computed again. The demo shows 0 of 5 valid for another digest.
-- **An incomplete output,** a file cut in the middle by a kill, is not valid JSON and is
-  treated as missing.
-- **What is not covered:** the output does not record a digest of the image. If an image were
-  replaced under the same name, a saved output would look valid. Today raw images are written
-  once and never changed. In production the output should record the image digest too.
-- **Not built:** a runner that resumes by itself. The supplied runner computes everything
-  again, which is always safe and costs time. The demo retries the failed step by hand.
+- **The rule:** only when the experiment, the image and the model are the same. It is one
+  function, `output_is_valid` in `scripts/run_local.py`.
+- **Where each identity comes from:** the output file of the inference step already records
+  the experiment, the image name and the SHA-256 of the model. It does not record the content
+  of the image. So the runner writes a small record next to each output, `inputs.json`, with
+  the SHA-256 of the image the output was made from.
+- **Valid:** same experiment, same image name, same model digest, same image digest.
+- **Computed again:** another model; an image whose content changed under the same name; an
+  output that is missing or cut in the middle; a missing record. The record is written only
+  after the inference finished, and it is removed before an image is computed again, so it
+  never describes an output that is not next to it.
+- **Decision:** a flag on the runner, `--resume`. Without it the runner behaves as before and
+  computes every image again, which is always safe.
+- **Alternatives:** resume always, with no flag; keep the logic in the test only, by copying
+  the commands of the steps into it.
+- **Trade-off:** the runner hashes every image on each run, and on a resume the model too.
+  For five images this is not seen; for the 50 MiB model it is under a second.
+- **A change in a shared script:** `scripts/run_local.py` is on Dev's path, so Dev's workflow
+  checks this change, and the unit tests of the rule run with Dev's tests.
+- **Not built:** the image digest inside the output file of the inference step itself, which
+  is the better place for it, and a report that finds experiments left in the gap.
 
 ### Celery export retries
 
@@ -847,7 +864,8 @@ match it.
   so the last one wins and nothing conflicts.
 - **Incomplete reports, two ways they can happen today:** the file is written in place, so a
   reader can see half of it for a moment; and the task does not look at the status, so an
-  export during the gap above reports an experiment that is not completed.
-- **What would prevent both, as design only, because the task is Dev's code:** export only when
-  the status is `COMPLETED`; write to a temporary file and rename it; acknowledge late with a
-  small bounded number of retries, which is safe because the task can run twice.
+  export during the gap of boundary A reports an experiment that is not completed.
+- **What would prevent both, as design only, because the task is the application of Dev:**
+  export only when the status is `COMPLETED`; write to a temporary file and rename it;
+  acknowledge late with a small bounded number of retries, which is safe because the task
+  can run twice.
