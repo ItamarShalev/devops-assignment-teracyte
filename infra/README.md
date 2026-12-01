@@ -190,6 +190,27 @@ terraform plan
 terraform apply
 ```
 
+## How the workflow behaves
+
+- **The plan job** signs in as the identity that can only read. It takes no lock on the state,
+  because that identity cannot write there. A plan that reads the state in the middle of an
+  apply can show a wrong picture; the next run corrects it.
+- **The apply job** runs only for the commit that is the head of `main` at that moment. A run of
+  an older commit, such as a run that somebody starts again, stops before it changes anything.
+- **Two merges in a row:** applies wait in their own queue and a running one is never
+  cancelled, because it holds the lock on the state. If two wait, GitHub keeps the newer, and
+  it applies both changes.
+- **Dependabot:** GitHub gives its pull requests no secrets, so a plan cannot sign in, and the
+  job is skipped. After a merge the push comes from the person who merged, so the apply job
+  looks at the author of the commit. That works because the repository allows only rebase and
+  squash merges, which keep the author. A commit that a person adds to the bot's pull request
+  and squashes is skipped in the same way.
+- **A pull request from a fork** gets no secrets either, and its plan is skipped.
+- **Known limit:** the workflow starts on changes in `infra/` and in its own file. A change to
+  the `tf-plan` or `tf-apply` target in the Makefile is first used by the next such change.
+- Who may merge, and which kinds of merge are allowed, are settings of the repository and not
+  code. EVIDENCE.md prints them.
+
 ## 6. Clean up
 
 Removes the storage account and **everything in it**, models included:
