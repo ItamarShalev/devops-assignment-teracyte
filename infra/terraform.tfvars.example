@@ -1,0 +1,13 @@
+# Example inputs. Copy this file to terraform.tfvars and change the name.
+# No credentials belong here: Terraform signs in with the Azure CLI or with the
+# identity of the CI job.
+
+# Must be unique in all of Azure: 3 to 24 lowercase letters and digits.
+storage_account_name = "cellanalysis001"
+
+location = "swedencentral"
+
+raw_cool_after_days    = 7
+raw_delete_after_days  = 30
+mask_delete_after_days = 30
+model_lock_days        = 180
