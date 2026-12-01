@@ -1674,3 +1674,84 @@ docker run --rm teracyte-runtime python -m pytest -q -p no:cacheprovider tests/t
 ```
 
 The normal verifier still passes after the change to the runner (`make verify`, exit code 0).
+
+## Optional task: isolated development on shared infrastructure
+
+Date: 2026-12-01. Machine: WSL 2. One set of services from `make up`: one PostgreSQL, one
+MongoDB, one data volume. Two people use it at the same time. Each has a login name, here
+given by hand as `OWNER`, and each chose an experiment id and a model.
+
+**Two analyses at the same moment, on the same databases.** Developer A uses the fixture
+model, developer B the published version `v2`:
+
+```bash
+make analysis EXPERIMENT=iso-demo-a OWNER=dana &
+make analysis EXPERIMENT=iso-demo-b OWNER=noam MODEL=v2 &
+wait
+```
+
+```text
+[...]
+{"experiment_id": "iso-demo-a", "image_count": 5, "status": "COMPLETED"}
+[...]
+{"experiment_id": "iso-demo-b", "image_count": 5, "status": "COMPLETED"}
+```
+
+Both exit codes were 0.
+
+**Developer B tries the experiment id of developer A:**
+
+```bash
+make analysis EXPERIMENT=iso-demo-a OWNER=noam MODEL=v2; echo "exit code: $?"
+```
+
+```text
+[...]
+experiment iso-demo-a belongs to another owner: choose another id
+
+make: *** [Makefile:143: analysis] Error 1
+exit code: 2
+```
+
+The run stopped at its first step, before any file or row was written.
+
+**The records stay apart, and A's results are still A's.** The model digest of `iso-demo-a`
+is still the fixture's, after B's refused attempt with another model:
+
+```bash
+docker compose exec -T postgres psql -U starter -d experiments -c "SELECT experiment_id, count(*) AS images, left(min(model_sha256), 12) AS model FROM image_metrics WHERE experiment_id LIKE 'iso-demo-%' GROUP BY experiment_id ORDER BY experiment_id"
+```
+
+```text
+ experiment_id | images |    model     
+---------------+--------+--------------
+ iso-demo-a    |      5 | 70b292c8f995
+ iso-demo-b    |      5 | 40bfe02753cb
+(2 rows)
+```
+
+```bash
+docker compose exec -T mongo mongosh --quiet experiments --eval 'db.experiments.find({_id: /^iso-demo-/}, {owner: 1, status: 1, result_count: 1}).sort({_id: 1}).forEach(d => print(JSON.stringify(d)))'
+```
+
+```text
+{"_id":"iso-demo-a","owner":"dana","status":"COMPLETED","result_count":5}
+{"_id":"iso-demo-b","owner":"noam","status":"COMPLETED","result_count":5}
+```
+
+**The files stay apart,** each under the id of its experiment:
+
+```bash
+docker compose exec -T worker sh -c 'ls -d data/work/iso-demo-* data/objects/masks/iso-demo-*'
+```
+
+```text
+data/objects/masks/iso-demo-a
+data/objects/masks/iso-demo-b
+data/work/iso-demo-a
+data/work/iso-demo-b
+```
+
+After the change, the unit tests, `make verify` and `make recover` passed again (exit code 0
+each). What is not shown here because it is design only: namespaces, quotas and expiry in a
+cluster. They are in the decisions file.

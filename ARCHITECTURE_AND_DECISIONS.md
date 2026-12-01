@@ -872,3 +872,88 @@ match it.
   write to a temporary file and rename it; check the status again inside the task;
   acknowledge late with a small bounded number of retries, which is safe because the task
   can run twice.
+
+## Optional task: isolated development on shared infrastructure
+
+The goal is ten people testing at once without ten clusters. So the answer is not a copy of
+everything per person. People share the expensive parts, and each part is shared safely by
+the name it already uses.
+
+### What is built: an experiment id belongs to who used it first
+
+- **Why this is the key:** every record and every file of an analysis is already stored under
+  its experiment id. It is the key of the rows in PostgreSQL, the id of the document in
+  MongoDB, and the folder of the working files, the masks and the report. Two people with
+  two ids never touch each other's data, in the same databases and the same storage.
+- **The hole was two people with the same id:** the second run replaced the first, silently.
+- **Decision:** the runner writes an `owner` on the experiment when it registers it, and the
+  registration fails when the id exists with another owner. The run stops before it writes a
+  file or a row.
+- **It is one operation in the database,** so two people at the same moment cannot both win.
+  The same owner can run the id again, which a retry needs.
+- **No configuration:** the owner is the login name, and the Makefile passes it. Nobody types
+  it, and there is no file to keep per person.
+- **Alternatives:** a rule that an id starts with the person's name, which nothing checks; a
+  database and a set of ports per person, which is ten environments again.
+- **Trade-off:** this stops mistakes, not a person who lies about the name. In the cluster the
+  owner must come from the identity of the namespace, not from a setting; that is design.
+- **Not covered:** the name of a training run. Two people who choose the same `RUN` in one
+  shared model store replace each other's run. A published version is safe: a version that
+  exists is never replaced by other bytes.
+
+### The blueprint for the cluster (design only)
+
+It fits the one cluster of stage 4. Nothing here was deployed.
+
+| Requirement | How |
+|---|---|
+| Unique versions | each person's image is tagged with the Git commit; a model is a named version |
+| Route a request to one person's change | each person has a namespace with their own API and worker; the address of the API includes the namespace |
+| Route an analysis or a training run | it runs as a job in the person's namespace, with their image and the model version they name |
+| Database records | shared development databases; records separated by experiment id and owner, as built |
+| Object keys | one working area; each person writes under their own prefix, and their identity has a role on that prefix only |
+| Secrets | none are shared: each namespace has its own identity, and connection settings are per namespace |
+| The queue | one small Redis per namespace, so a worker never takes another person's export |
+| Quotas | a resource quota per namespace, and default limits for a pod that names none |
+| Expiry | finished jobs are removed after a set time; a namespace with no activity for some days is scaled to zero, and removed after more days |
+
+- **Why a namespace per person and not a cluster per person:** the control plane, the regular
+  nodes and the databases are paid once. A namespace costs nothing when nothing runs in it.
+- **Why shared databases:** an idle database still costs money, and records are already kept
+  apart by the experiment id.
+- **Alternative:** a preview environment per pull request, created and removed by CI. It is
+  cleaner, and it is more to build and to maintain than this team needs now.
+- **Kubernetes parts named here:** namespaces, ResourceQuota, LimitRange, a TTL on finished
+  Jobs, and NetworkPolicy to keep namespaces from calling each other. A namespace has no
+  built-in expiry; it needs a small scheduled job, which is not written.
+
+### Developer A and developer B
+
+| | Developer A, Dev: changes an analysis step | Developer B, Data/ML: tests a candidate model |
+|---|---|---|
+| Code | branch `a-fix`, image tagged with its commit | training code on branch `b-train` |
+| Namespace (design) | `dev-a` | `dev-b` |
+| What they run | `make analysis EXPERIMENT=a-fix-1` | `make train RUN=b-exp-1`, `make publish VERSION=b-cand-1 RUN=b-exp-1`, `make analysis EXPERIMENT=b-cand-1-check MODEL=b-cand-1` |
+| Records | experiment `a-fix-1`, owner A | experiment `b-cand-1-check`, owner B |
+| Files | under `a-fix-1` | under `b-cand-1-check`; the model under version `b-cand-1` |
+| Model used | the production model, read-only | the candidate, which production does not see until a promotion |
+| If they take the other's id | refused | refused |
+
+Run for real in EVIDENCE: two analyses at the same moment with two models, and a refused id.
+The publish and promote steps of B are the handoff of stage 3 and are shown there.
+
+### Shared costs, and what goes to zero
+
+- **Shared, paid once:** the cluster and its regular nodes, the development databases, the
+  storage, the registry.
+- **Goes to zero when idle:** each person's API and worker, the Spot nodes of the analysis,
+  the GPU nodes of training, and notebooks, which stop after an hour (stage 4).
+- **Does not go to zero:** the development databases. They are small, and they are one bill
+  and not ten.
+
+### Limits on one machine
+
+- The three application services have a memory and a CPU limit in `compose.yaml`, so one
+  person's analysis cannot take the whole machine.
+- The databases have no limit there, and nothing expires by itself: old experiments stay
+  until someone removes them. Both are named above as cluster design.
