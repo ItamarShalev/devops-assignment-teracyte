@@ -896,7 +896,9 @@ the name it already uses.
   database and a set of ports per person, which is ten environments again.
 - **Trade-off:** this stops mistakes, not a person who lies about the name. In the cluster the
   owner must come from the identity of the namespace, not from a setting; that is design.
-- **Not covered:** the name of a training run. Two people who choose the same `RUN` in one
+- **Not covered:** an experiment that was registered through the API has no owner yet. The
+  first person who runs it becomes its owner.
+- **Also not covered:** the name of a training run. Two people who choose the same `RUN` in one
   shared model store replace each other's run. A published version is safe: a version that
   exists is never replaced by other bytes.
 

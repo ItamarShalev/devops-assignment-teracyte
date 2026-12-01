@@ -2,6 +2,9 @@
 
 Real commands and their real output, in the order they were run.
 Nothing is edited. Where a long output is shortened, the place is marked with `[...]`.
+Each stage was recorded when it was built, at the commit that its first lines name. Later
+commits changed the files, so a line number inside an older output, such as `Makefile:160`,
+is the number at that time.
 
 | Part | What it shows |
 |---|---|
@@ -570,8 +573,9 @@ The clone and its data volume were deleted after this run.
 
 ### The same commands in CI
 
-The Dev workflow runs `make test-dev`, `make lock-check`, `make up`, `make fixtures`, `make analysis` and
-`make smoke` on a GitHub-hosted runner and uploads the service logs. On that clean runner, the step that
+At this stage the Dev workflow ran `make test-dev`, `make lock-check`, `make up`, `make fixtures`,
+`make analysis` and `make smoke` on a GitHub-hosted runner and uploaded the service logs; the later
+stages added their own steps. On that clean runner, the step that
 builds the runtime image and runs the unit tests took 15 seconds, and the whole job about 80 seconds.
 
 - Dev workflow run, on pull request 7: https://github.com/ItamarShalev/devops-assignment-teracyte/actions/runs/46432343512
@@ -1691,6 +1695,20 @@ The lines of the Docker build and of the containers are cut. Nothing else is.
 - **B3** shows that the database step refuses to run on partial results, and writes nothing.
 - **B4** is the retry with `--resume`: the runner keeps the two valid outputs and computes the
   other three, 9.5 seconds in place of 12.7.
+
+**The same command in CI.** Dev's workflow runs `make recover` on a clean runner, after the
+verifier:
+
+```bash
+gh run view 46580371463 --json jobs --jq '.jobs[] | select(.name=="app") | .steps[] | select(.name | test("interrupted|Verify one experiment")) | "\(.name): \(.conclusion)"'
+```
+
+```text
+Verify one experiment in both databases: success
+Prove that an interrupted analysis can be retried safely: success
+```
+
+The run: https://github.com/ItamarShalev/devops-assignment-teracyte/actions/runs/46580371463
 
 The rule that decides whether an output may be kept has its own unit tests, seven of them,
 in `tests/test_resume.py`. They run with Dev's tests:

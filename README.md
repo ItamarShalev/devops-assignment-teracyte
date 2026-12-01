@@ -13,6 +13,9 @@ These tools help, and are not a must:
 - `curl` is used by `make smoke` to call the API.
 - `gh`, the GitHub CLI, is used only by `make download`, to get a published model from the
   shared model store. Without it, the same files can be saved by hand from the Releases page.
+  A run with a published model, such as `make verify MODEL=production`, needs that download
+  first, so it needs `gh` logged in with access to this repository. Everything else in this
+  guide runs with Dev's fixture model and needs neither.
   In production nobody downloads a model to a laptop: the analysis reads it from object
   storage. If people need models there, they use the tool of that storage (on Azure, `az`).
 
@@ -50,8 +53,8 @@ make verify-timeout  # a one-second limit; the target passes only when the analy
 make down            # stop everything; the data volume is kept
 ```
 
-- `make recover` kills an analysis between the two databases, retries it and verifies the
-  result (the optional failure recovery task).
+- `make recover` kills an analysis at two places, between the two databases and in the
+  middle of the run, retries it and verifies the result (the optional failure recovery task).
 
 - The verifier exits with 0 when all checks pass, 1 when a check fails, 2 when the analysis fails
   or the results cannot be read, and 3 on timeout (180 seconds by default). Through `make`, any failure is a nonzero exit code.
