@@ -92,7 +92,8 @@ build-ml: ## Build Data/ML's image: training
 test: test-dev test-ml ## Run all tests
 
 test-dev: build-dev ## Run Dev's tests inside the runtime image
-	docker run --rm $(RUNTIME_IMAGE) $(PYTEST) tests/test_starter.py tests/test_aggregation.py
+	docker run --rm $(RUNTIME_IMAGE) $(PYTEST) \
+		tests/test_starter.py tests/test_aggregation.py tests/test_resume.py
 
 test-ml: build-ml ## Run the Data/ML tests inside the train image
 	docker run --rm $(TRAIN_IMAGE) $(PYTEST) tests/test_model_lifecycle.py
@@ -130,8 +131,9 @@ fixtures: build-dev ## Generate the five test images and the mock model, inside 
 
 #? EXPERIMENT=<id>    name of the run (default: demo-local)
 #? MODEL=<version>    a published version or "production" (default: Dev's fixture)
-#? ARGS="<flags>"     more flags for scripts.run_local
+#? ARGS="<flags>"     more flags for scripts.run_local, such as --resume
 #? e.g. make analysis EXPERIMENT=run-7 MODEL=production
+#? e.g. make analysis EXPERIMENT=run-7 ARGS="--resume"
 analysis: check-names build-dev ## Run the analysis once
 	$(IN_ANALYSIS) python -m scripts.run_local --experiment-id $(EXPERIMENT) $(MODEL_FLAG) $(ARGS)
 
