@@ -40,7 +40,10 @@ two regular D4s v5 nodes for the API and the worker, and a 2-vCore PostgreSQL se
   stateful services as pods that we maintain, and drop the SLA of the cluster. We pay that
   difference for stable service to customers and for less upkeep work.
 - A pod is counted as 0.00 because it uses nodes that already run; its small disk would add
-  under 1 USD a month.
+  under 1 USD a month. This assumes that the two regular nodes have spare room for the three
+  pods, which was not sized. If they do not, another node is needed and the saving is smaller.
+- The private endpoints also bill 0.01 per GB. That part is left out: the traffic to the
+  databases is small, about 3 GB a month by my estimate, which is a few cents.
 
 What our choices already save, each against the usual alternative:
 
@@ -102,7 +105,10 @@ Prices per hour unless a unit is given. Source: API. Eviction rate: Portal, perc
 | Spot eviction rate, GPU node NC4as T4 v3 | 5-10 | 5-10 | 20+ | no row |
 
 Sweden Central is the cheapest or tied on every line, and it is in the lower eviction band for
-both sizes. That is why the design uses it.
+both sizes. Price and eviction rate decide only among regions that already pass the other
+conditions: a regulation on where data may be kept, where the cameras and the data are today,
+and customers in a certain place for whom the speed of the API matters. I do not know those
+conditions here, so Sweden Central is the result of this comparison and not a final choice.
 
 The portal query:
 
