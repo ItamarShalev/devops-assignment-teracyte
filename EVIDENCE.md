@@ -1583,21 +1583,21 @@ docker build --target runtime --tag teracyte-runtime .
 [...]
 docker compose run --rm analysis python -m tests.recovery_demo
 [...]
-experiment: recovery-20261201T042158
 
-1. Run the analysis and kill it before MongoDB is marked COMPLETED
+=== Boundary A: killed between PostgreSQL and MongoDB (recovery-a-20261201T043803) ===
+
+A1. The failure
 PASS  the run failed: exit code 1
 
-2. The state the failure left
+A2. The state it left
 PASS  PostgreSQL has the rows: 5 rows
 PASS  MongoDB does not claim completion: found {'status': 'PENDING', 'result_count': None, 'completed_at': None}
+PASS  all saved outputs are valid: 5 of 5
 
-3. Which saved inference outputs may be used again
-PASS  same model: 5 of 5 valid
-PASS  another model: 0 of 5 valid
+A3. The retry: only the database step, with the five saved outputs
+PASS  the retry passed: 1.3 seconds
 
-4. Retry only the database step, with the saved outputs
-PASS  the retry passed: 1.5 seconds
+A4. The final verification
 PASS  no duplicate rows: 5 rows
 PASS  PostgreSQL rows: found ['image-001', 'image-002', 'image-003', 'image-004', 'image-005']
 PASS  model digest: expected 70b292c8f995c6aa958263c61bbfd4a96a3334466f78b158f7f5015035cbf95f, found ['70b292c8f995c6aa958263c61bbfd4a96a3334466f78b158f7f5015035cbf95f']
@@ -1605,25 +1605,75 @@ PASS  metric values: foreground_fraction in 0..1, mean_intensity in 0..255
 PASS  MongoDB status: found COMPLETED
 PASS  MongoDB result_count: found 5
 
-5. Run the whole analysis again on the same experiment
-PASS  the full run passed: 14.4 seconds
-PASS  still no duplicate rows: 5 rows
+A5. The plain retry: the whole analysis again, every image computed again
+PASS  the full run passed: 12.7 seconds
+PASS  no duplicate rows: 5 rows
 PASS  PostgreSQL rows: found ['image-001', 'image-002', 'image-003', 'image-004', 'image-005']
 PASS  model digest: expected 70b292c8f995c6aa958263c61bbfd4a96a3334466f78b158f7f5015035cbf95f, found ['70b292c8f995c6aa958263c61bbfd4a96a3334466f78b158f7f5015035cbf95f']
 PASS  metric values: foreground_fraction in 0..1, mean_intensity in 0..255
 PASS  MongoDB status: found COMPLETED
 PASS  MongoDB result_count: found 5
+
+=== Boundary B: killed in the middle of the analysis (recovery-b-20261201T043803) ===
+
+B1. The failure
+PASS  the run failed: exit code 1
+
+B2. The state it left
+PASS  PostgreSQL has no rows: 0 rows
+PASS  MongoDB is PENDING: {'status': 'PENDING', 'result_count': None, 'completed_at': None}
+PASS  two outputs are complete: ['image-001', 'image-002']
+
+B3. The database step alone must refuse: results are missing
+PASS  the step failed: exit code 1
+PASS  nothing was written: 0 rows, status PENDING
+
+B4. The retry: the runner with --resume
+PASS  the retry passed: 9.5 seconds
+PASS  it kept the two valid outputs: ['image-001', 'image-002']
+
+B5. The final verification
+PASS  no duplicate rows: 5 rows
+PASS  PostgreSQL rows: found ['image-001', 'image-002', 'image-003', 'image-004', 'image-005']
+PASS  model digest: expected 70b292c8f995c6aa958263c61bbfd4a96a3334466f78b158f7f5015035cbf95f, found ['70b292c8f995c6aa958263c61bbfd4a96a3334466f78b158f7f5015035cbf95f']
+PASS  metric values: foreground_fraction in 0..1, mean_intensity in 0..255
+PASS  MongoDB status: found COMPLETED
+PASS  MongoDB result_count: found 5
+
+PASS  all 17 steps
 ```
 
-The lines of the Docker build and of the containers are cut. What each step shows:
+The lines of the Docker build and of the containers are cut. Nothing else is.
 
-- **Step 1** is the interruption. The process of the database step gets `SIGKILL` after its
-  PostgreSQL rows are committed and before MongoDB is updated. The runner sees a failed step
-  and exits with 1.
-- **Step 2** is the state in between: five rows exist, and the experiment is still `PENDING`
-  with no completion time and no count. Nothing claims that the experiment finished.
-- **Step 3** is the reuse rule. The five saved outputs are valid for the model that made them
-  and for no other model.
-- **Step 4** retries only the failed step in 1.5 seconds, where a full run takes 14.4.
-- **Step 5** is the plain retry: the whole analysis again on the same experiment. Still five
-  rows.
+**Boundary A** is the gap between the two databases:
+
+- **A1** is the interruption: the database step gets `SIGKILL` after its PostgreSQL rows are
+  committed and before MongoDB is updated. The runner sees a failed step and exits with 1.
+- **A2** is the state in between: five rows exist, and the experiment is still `PENDING` with
+  no completion time and no count. Nothing claims that the experiment finished.
+- **A3** retries only the failed step, with the five saved outputs, in 1.3 seconds.
+- **A5** is the plain retry, every image computed again: 12.7 seconds, and still five rows.
+
+**Boundary B** is a kill in the middle of the analysis:
+
+- **B1** kills the inference step of the third image as it starts.
+- **B2** is the state: no rows, `PENDING`, and two complete outputs.
+- **B3** shows that the database step refuses to run on partial results, and writes nothing.
+- **B4** is the retry with `--resume`: the runner keeps the two valid outputs and computes the
+  other three, 9.5 seconds in place of 12.7.
+
+The rule that decides whether an output may be kept has its own unit tests, six cases, in
+`tests/test_resume.py`. They run with Dev's tests:
+
+```bash
+make test-dev
+```
+
+```text
+[...]
+docker run --rm teracyte-runtime python -m pytest -q -p no:cacheprovider tests/test_starter.py tests/test_aggregation.py tests/test_resume.py
+.........                                                                [100%]
+9 passed in 0.73s
+```
+
+The normal verifier still passes after the change to the runner (`make verify`, exit code 0).
