@@ -362,3 +362,223 @@ the model is plain JSON, and the code talks to a folder and not to a service.
   The output of the tool is the only thing that is saved.
 - **How I checked:** I published again, the file started with `{`, and `make gate` passed.
   The Makefile now has a comment on that line that explains it.
+
+## Stage 4: a cost-conscious cloud deployment
+
+This stage is design and calculation only. Nothing here was deployed.
+The two calculations use the hypothetical rates of the task's worksheet, and no other price.
+
+There is more research behind these choices, and it is kept apart so that nothing is written
+twice: [docs/cloud-prices.md](docs/cloud-prices.md). It is the optional extra with real, dated
+Azure list prices. It holds:
+
+- the estimated monthly cost of this design, part by part, with a cheaper way for each part,
+  what it would save and why it was not taken;
+- the comparison of four regions by price and by how often Spot nodes are taken, which is how
+  the region was chosen;
+- the two calculations below again, at real prices, and the prices behind the managed
+  services and the network path.
+
+### What every choice was weighed on
+
+- **Maintenance:** who has to keep it running, and how much work that is.
+- **Engineer time:** we are a small company. An engineer's hour is worth more than most of the
+  savings below, so a small saving that costs upkeep work is not taken.
+- **Price and saving:** what it costs a month, and what the cheaper option really saves.
+- **Stability for customers:** what a customer feels when it fails.
+- **Speed:** of the work, and of the people who do it.
+- **Convenience** for the researchers and the developers.
+- **Freedom to move:** only open interfaces, and a written way to move every part.
+- **No extra points of failure** that someone has to handle later.
+
+### Where everything runs
+
+Provider: Azure, one region, one Kubernetes cluster. By price and by how often Spot nodes are
+taken the region would be Sweden Central (the comparison is in the prices file). Where the
+cameras and today's data are, and any rule on where data may be kept, come before that.
+The diagram in Stage 3 shows the path of
+a model; this table shows where each part of it runs.
+
+| Part | Where it runs | Capacity |
+|---|---|---|
+| API | the cluster, regular nodes | always on |
+| Worker | the cluster, regular nodes | always on |
+| Broker (Redis) | managed Redis in production; a plain container in development and CI | always on |
+| Production batch analysis | the cluster, Spot nodes; regular nodes as fallback | scales to zero |
+| Notebook users | JupyterHub on the cluster, regular nodes; a small GPU as a choice | shut down when idle |
+| Training workers | the cluster, Spot GPU nodes, as jobs that run the `train` image | scales to zero |
+| PostgreSQL | the provider's managed PostgreSQL | always on |
+| MongoDB | MongoDB Atlas, managed by the vendor, in the same region | always on |
+| Datasets | object storage: a working area, and a locked area once a production model used them | - |
+| Model artifacts | object storage: runs and candidates in the working area, promoted models in the locked area | - |
+
+- **Why one cluster:** All four kinds of work run on one platform, and Kubernetes exists on
+  every cloud. That is less to maintain, and little to rewrite on a move.
+- **Alternative:** A separate managed service of the provider for each part. Less to operate,
+  but a move means a rewrite, and the task rules out Azure ML.
+
+### Reliable capacity, Spot and scale to zero
+
+- **Reliable:** the API, the worker, the broker and the two databases. A customer feels it when
+  one of them stops, so they do not run on Spot.
+- **Spot, scales to zero:** the batch analysis. A job is short and can run again: the results
+  are written with an upsert, so a second run creates no duplicates.
+- **Fallback for the analysis:** a second pool of regular nodes, only for the analysis, that
+  also starts at zero. Both analysis pools have a taint, and only analysis jobs tolerate it
+  and require one of the two pools, so they never run on the API's nodes. The autoscaler is
+  set to grow the Spot pool first. Customers' analyses do not wait for a person. *Limits:*
+  the autoscaler waits up to 15 minutes for a Spot node before it tries the regular pool, and
+  a job that started on a regular node stays there. This is my design; it was not tested.
+- **Spot, no fallback:** training. Without a GPU node it waits, and no customer notices.
+- **Not on Spot:** notebooks. A person sits in front of them.
+- **The cost of Spot:** the price gap is large, but the work must survive an interruption.
+  For the analysis that is a retry. For training it is checkpoint code that Data/ML maintains.
+
+### Managed where data or customers are at stake
+
+- **PostgreSQL, managed:** a mistake in a database costs data, so backups and recovery are not
+  our upkeep work. It is the real PostgreSQL engine and the code holds only a connection
+  string. *Other option:* a pod in the cluster, cheaper, and the backups become our work.
+- **MongoDB, Atlas:** the same engine we test with, and it exists on other clouds.
+  *Other option:* the provider's MongoDB-compatible service, another engine on one cloud.
+- **Redis:** it holds only the queue of export requests. The choice follows who the exports
+  serve. If customers ask for them, a lost request is not worth the small saving, so
+  production uses managed Redis; development and CI use a plain container.
+- **The rule:** managed where data is kept or a customer is affected; a plain container where
+  nothing is lost. What this rule costs a month is in the prices file.
+
+### Datasets and model artifacts
+
+- **Two kinds of data.** Images and masks are short-lived and are deleted every day. A model
+  that reached production, and the dataset it was trained on, must stay and must not change.
+- **Decision:** a working area for runs, candidates and datasets in use, and a locked area
+  that receives a model and its dataset when the model is promoted. Locked means a retention
+  policy on that one container: files can be added and read, not changed or deleted.
+  The promotion step copies the files in. Dev and the analysis only read.
+- **Expiry:** runs expire by a rule. A candidate that nobody promoted expires later, and a
+  person then removes its file from Git; until then the gate refuses it, because the file is
+  gone.
+- **Why candidates are not locked:** the digest of each is in Git and the gate checks it
+  before a promotion, so the worst case is a retrain, never a wrong model in production.
+- The containers and their rules will be defined in the storage stage, which is not built yet.
+
+### Calculation 1: the storage policy
+
+Worksheet rates: hot 0.02 and cool 0.01 USD per GiB-month, 1 GiB = 1,024 MiB, 30 days.
+
+| Step | Formula | Result |
+|---|---|---|
+| Raw images a day | 500,000 x 10 MiB / 1,024 | 4,882.81 GiB |
+| Masks a day | 500,000 x 1 MiB / 1,024 | 488.28 GiB |
+| Baseline, all hot 30 days | (4,882.81 + 488.28) x 30 | 161,132.81 GiB |
+| Baseline cost | 161,132.81 x 0.02 | 3,222.66 USD a month |
+| Alternative, hot | 4,882.81 x 7 + 488.28 x 30 | 48,828.13 GiB |
+| Alternative, cool | 4,882.81 x 23 | 112,304.69 GiB |
+| Alternative, total stored | 48,828.13 + 112,304.69 | 161,132.81 GiB |
+| Alternative cost | 48,828.13 x 0.02 + 112,304.69 x 0.01 | 2,099.61 USD a month |
+| Difference | 3,222.66 - 2,099.61 | 1,123.05 USD a month |
+
+- **Recommendation:** the alternative policy. It is one setting, with no code to maintain.
+- **Trade-off:** An image that is read again after day 7 pays a charge per GiB. So 7 days must
+  cover the time in which a repeat analysis is likely.
+- **Provider detail:** On Azure the cool tier has a minimum of 30 days and our images stay 23,
+  so the 7 missing days are charged: 4,882.81 x 7 x 0.01 = 341.80 USD. At the worksheet
+  rates the saving is then 1,123.05 - 341.80 = 781.25 USD a month.
+
+### Calculation 2: analysis compute and model delivery
+
+| Step | Formula | Result |
+|---|---|---|
+| On-Demand | 100 node-hours x 30 x 0.20 | 600 USD a month |
+| Spot, with 20% retries | 100 x 1.2 x 30 x 0.06 | 216 USD a month |
+| Difference | 600 - 216 | 384 USD a month |
+| Model transfer, no cache | 2,000 x 1.5 GiB | 3,000 GiB a day |
+| Model transfer, with cache | 4 x 1.5 GiB | 6 GiB a day |
+
+- **Recommendation:** Spot for the analysis, and a copy of the model on the local disk of each
+  node, named by its digest.
+- **Startup benefit:** A job on a node that already has the model starts at once. Without the
+  cache every job first downloads 1.5 GiB.
+- **Cache loss:** When a Spot node is taken its cache is gone, and the new node downloads the
+  model once. I read the worksheet's 4 warmups a day as such node changes and scale-ups.
+- **Alternative:** A shared volume for the model. No downloads, but every job reads the model
+  over the network, and it is one more service to pay for, maintain and move.
+- **Where network charges can apply:** between regions, out to the internet, and through any
+  device that bills per GiB, such as a private endpoint or a NAT gateway. The storage and the
+  cluster are in one region, and the bulk data path avoids such devices. No price is named
+  here; the prices file has them.
+
+### Open interfaces
+
+- **Storage:** the code only opens files in a folder; no storage SDK is in it. Data that is
+  read once is mounted into the pod as a folder. Data that is read again and again, the model
+  and a training dataset, is copied to the local disk first, so that a GPU does not wait.
+- **Starting work:** a Kubernetes CronJob looks for experiments that are PENDING in MongoDB
+  and starts a job for each. The job is named after the experiment, so Kubernetes refuses
+  to start a second one while the first exists. A job has a time limit and a number of
+  retries; only after they are used up does it stay failed, for a person to look at.
+  The database is the work list. No provider event service is used. *Other option:* a queue.
+  It starts faster, but it needs a change in Dev's code and one more part that can fail.
+- **Databases and queue:** the standard PostgreSQL, MongoDB and Redis protocols, with the
+  address in configuration.
+- **Identity:** each job has its own identity with one role. No keys in code or in Git.
+
+### GPUs, idle notebooks and interrupted training
+
+- **Idle notebooks:** shut down after one hour without activity, as the Jupyter server
+  reports it: running code and saving files count. The files stay on the researcher's own
+  disk; only what was in
+  memory is lost. That disk is a working area: code goes to Git, data to a dataset.
+- **GPU utilization:** A notebook can have a small GPU, as a choice and not as the default,
+  because GPU code fails in ways that do not show on a CPU and a researcher's time costs more
+  than the GPU. Large GPUs are only for training jobs, which release the node when they end.
+  *Other option:* notebooks without a GPU, cheaper and slower for the people.
+- **Interrupted training:** A Spot node is taken with short notice. The job saves a checkpoint
+  on a timer, into object storage and not on the node's disk, which is lost with the node. It
+  writes the new one to its own folder, then a small "latest" file that names it, and only
+  then removes the oldest. A save that is cut in the middle changes nothing. Kubernetes then
+  starts the same job on another node, without counting the eviction as a failure, and it
+  continues from the checkpoint that the "latest" file names.
+- **What a checkpoint costs:** time on the GPU for every save, and the work since the last
+  save at every interruption. A shorter interval loses less and saves more often. Spot pays
+  while interruptions are rare, so the rate is checked before choosing a machine size.
+
+### Moving to another provider
+
+Stage 3 lists what changes for the model handoff. This is the outline for the whole system.
+
+| Part | What changes | How it moves |
+|---|---|---|
+| Application code and images | nothing | - |
+| Kubernetes manifests (design, not written) | the names of the storage class and of the Spot labels | edit |
+| Version files and the production pointer | nothing: they are in Git | - |
+| Workflows | the two upload and mark steps, and the `fetch` target (see Stage 3) | edit |
+| Storage | the Terraform code and the mount settings | copy only the locked area; new images go to the new provider; the old storage stays readable until its images expire |
+| PostgreSQL | the address | dump and restore |
+| MongoDB | the address | Atlas moves a cluster between clouds |
+| Identities and permissions | rebuilt by hand | - |
+
+- **Configuration and credentials:** addresses in one configuration change; secrets in the
+  secret store of the new environment, never in Git.
+- **Verification:** For about two weeks the old side serves customers and the new side is a
+  test environment. A branch holds its configuration, and real experiments run from it with
+  `make verify` until all pass. The two sides do not sync.
+- **The switch:** at night. Registration of new experiments pauses for a few minutes while the
+  API keeps answering reads. Open analyses finish, the databases are copied once, and one pull
+  request changes the addresses. An experiment runs on the new side before registration opens.
+- **Rollback:** revert that pull request. While writes are still paused it loses nothing;
+  after they reopen, the new data has to be copied back first.
+- **Provider dependencies that remain:** the Terraform code for storage and network, the names
+  of the storage driver and of the Spot labels, and the identity setup.
+- **Likely work:** about a week to a week and a half of one engineer (estimate), plus asking
+  the new provider for GPU quota. No change in application code.
+
+### Costs and risks left out
+
+- Requests and operations on storage, and reads from the cool tier.
+- Egress to the internet, and transfer between regions if the storage ever moves.
+- The cluster's management fee, the always-on nodes, and a standby server for each database.
+- Backups beyond the free amount, logs and monitoring.
+- Spot interruptions and times with no Spot capacity; quotas for GPU sizes.
+- The storage is locally redundant, in one datacenter: a failure there stops the analysis
+  until it returns.
