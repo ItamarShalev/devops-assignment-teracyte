@@ -282,7 +282,8 @@ the model is plain JSON, and the code talks to a folder and not to a service.
   | Shared | `Dockerfile`, `.dockerignore`, `compose.yaml`, `Makefile`, `requirements.lock`, `scripts/handoff.py` | runs | runs |
   | Terraform storage | `infra/**` | runs | - |
 
-  This table is read from the `paths` lists of the two workflow files. Each workflow also
+  This table is read from the `paths` lists of the two workflow files. A third workflow,
+  `ci-infra`, only deploys the storage and is described in stage 5. Each workflow also
   runs when its own file changes, and `requirements-local.txt` starts only `ci-core-dev`.
 - **Why:** A new candidate must not rebuild the API, and an API change must not train a model.
   A promotion changes what Dev runs, so Dev's checks run on it too.
@@ -593,13 +594,15 @@ Stage 3 lists what changes for the model handoff. This is the outline for the wh
 
 The storage part of the stage 4 design, as code in `infra/`. The task asks for the code and for
 three checks. The real deployment and the workflow that deploys are optional extras, and each is
-marked as one. The diagram is the table "Where everything runs" in stage 4.
+marked as one. The cloud task's placement is a table in this submission, "Where everything
+runs" in stage 4, and it is reused here: this stage builds its rows for datasets and models.
 
 ### One account, four private containers
 
 - **Decision:** one storage account with the containers `raw-images`, `masks`, `work` and
-  `models`. Public access is off for the whole account, and shared keys are off, so every
-  request needs an identity.
+  `models`. Anonymous access is off for the whole account, and shared keys are off, so every
+  request needs an identity. The endpoint itself can still be reached from the internet; closing
+  the network is design only, in the table below.
 - **Why:** this is the design of stage 4, a working area and a locked area, next to the two
   kinds of images. One account means one place for access rules and one bill line.
 - **Alternatives:** one container with prefixes; a second account for the models.
@@ -634,6 +637,7 @@ marked as one. The diagram is the table "Where everything runs" in stage 4.
   that time a file can be added and read, not changed or deleted.
 - The policy is **not locked for good**. A locked policy can never be shortened or removed, so
   locking is a deliberate change, made once through a pull request, when the company is sure.
+- 180 days is the half year chosen in stage 4. After it a model can be deleted again.
 - **Alternative:** no lock, and trust the access rules alone.
 - **Trade-off:** while the policy is unlocked, a person with the right role can remove it.
 
@@ -652,8 +656,8 @@ marked as one. The diagram is the table "Where everything runs" in stage 4.
 - The exact Terraform version is the image pinned in `infra/Dockerfile`, by tag and digest, so
   Dependabot proposes its updates like for the other images.
 - **Alternative:** Terraform installed on every machine and on the runner by a setup action.
-- **Trade-off:** one more small Dockerfile. It is a separate file so that a version bump starts
-  only Dev's workflow.
+- **Trade-off:** one more small Dockerfile. It is a separate file so that a version bump does
+  not start the Data/ML workflow.
 
 ### Where the checks run
 
@@ -661,8 +665,8 @@ marked as one. The diagram is the table "Where everything runs" in stage 4.
   Both run in the job `terraform` of `ci-core-dev.yml`, as the task says: in the Dev workflow.
 - That job has **no cloud credentials**, and nothing in it can reach Azure.
 - **Alternative for the linter:** leave it out, because `validate` already finds broken code.
-  It stays because it finds what `validate` does not, an unused variable or a missing
-  description, and it took 2 seconds in CI.
+  It stays because it finds what `validate` does not, an unused variable or a missing version
+  constraint, and it adds only seconds.
 
 ### Credentials
 
@@ -687,8 +691,8 @@ marked as one. The diagram is the table "Where everything runs" in stage 4.
   the other already created.
 - **For production, not built:** blob versioning on the state account so an old state can be
   restored, a delete lock on it, and network rules that let only the runner and the team in.
-- The state account was created once, by hand, with the commands in the README. Terraform
-  cannot create the place that holds its own state.
+- The state account was created once, by hand, as the README lists. Terraform cannot create
+  the place that holds its own state.
 
 ### The deployment workflow (optional extra)
 
@@ -705,8 +709,18 @@ marked as one. The diagram is the table "Where everything runs" in stage 4.
   merged, so the apply job looks at the author of the commit. That is reliable because the
   repository allows only rebase and squash merges, which keep the author.
 - **Trade-off:** a version bump from the bot is checked by format, validate and lint, and meets
-  Azure only at the next change made by a person.
-- One run at a time, and a run is never cancelled: a stopped apply can leave the state locked.
+  Azure only at the next change made by a person. The same happens when a person adds a commit
+  to the bot's pull request and it is squashed.
+- A running job is never cancelled, because it holds the lock on the state. Applies wait in
+  their own queue. If two merges wait, GitHub keeps the newer, and it applies both changes.
+- **Known limit 1:** the plan of a pull request runs with the same identity as the apply, and
+  that identity can change the subscription. So anyone who can push a branch here can run code
+  with it, before any merge. Today that is one person, and a fork gets no token at all.
+  **For production:** a second identity for plans that can only read.
+- **Known limit 2:** the workflow starts on changes in `infra/` and in its own file. A change
+  to the `tf-plan` or `tf-apply` target in the Makefile is first used by the next such change.
+- Who may merge and which merge kinds are allowed are settings of the repository, not code.
+  The evidence prints them.
 
 ### Charges, and what gets deleted
 
@@ -746,7 +760,7 @@ marked as one. The diagram is the table "Where everything runs" in stage 4.
 | Account, four containers, public access and shared keys off | built, applied and read back from Azure |
 | Retention rules for raw images and masks | built and applied; no file was old enough to see a rule act |
 | Lock on `models` | built and applied, unlocked |
-| Shared state with locking | built and used; the evidence shows who used it |
+| Shared state with locking | built and used; EVIDENCE shows the lock lines and the blob |
 | Expiry of old runs and unpromoted candidates in `work` | design only |
 | Roles: who may write to `models`, read-only for Dev and the analysis | design only |
 | Network rules: service endpoint, deny by default | design only |
@@ -762,4 +776,4 @@ marked as one. The diagram is the table "Where everything runs" in stage 4.
 - **The fix:** the checks keep their working files in their own folder (`TF_DATA_DIR`), so they
   never see the saved connection.
 - **How I checked:** the same command on the same folder, still connected to the real state,
-  passed. The failing output and the passing one are from the same hour.
+  passed. Both outputs are in EVIDENCE, stage 5, part A.
