@@ -49,8 +49,9 @@ must exist, and they are created once by a person, not by Terraform:
 1. An Azure subscription, with the Azure CLI signed in (`az login`).
 2. A storage account for the Terraform state, with a container named `tfstate`, shared keys off,
    and the role "Storage Blob Data Contributor" on it for whoever runs Terraform.
-3. A copy of `infra/terraform.tfvars.example` named `infra/terraform.tfvars`, with a storage
-   account name that is free in all of Azure.
+3. In `infra/terraform.tfvars`, a storage account name that is free in all of Azure. The file
+   holds the inputs of the deployed environment, and `infra/terraform.tfvars.example` shows
+   every input. No credential ever goes into either file.
 4. Only for the workflow `ci-infra`: a user-assigned managed identity that trusts this
    repository (one federated credential for `pull_request`, one for the environment
    `production`), with the roles "Contributor" on the subscription and "Storage Blob Data

@@ -964,7 +964,7 @@ that trains.
 ## Stage 5: storage with Terraform
 
 Date: 2026-12-01. Machine: WSL 2. Terraform 1.17.2, provider `hashicorp/azurerm` 5.15.0.
-Part A is what the task asks for. Parts B and C are the optional real deployment, in an Azure
+Part A is what the task asks for. Part B is the optional real deployment, in an Azure
 subscription that I own. In every output the subscription id is replaced with `<subscription-id>`.
 
 ### Part A: format, init and validate
@@ -1026,13 +1026,51 @@ git status --short --ignored infra
 ```
 
 ```text
-?? infra/
 !! infra/.terraform/
 ```
 
-The lock file `infra/.terraform.lock.hcl` is committed. The downloaded provider and the local
-copy of the backend settings are in `infra/.terraform/`, which Git ignores. The state is not on
-this machine at all in parts B and C.
+```bash
+git ls-files infra
+```
+
+```text
+infra/.terraform.lock.hcl
+infra/Dockerfile
+infra/backend.tf
+infra/lifecycle.tf
+infra/outputs.tf
+infra/providers.tf
+infra/storage.tf
+infra/terraform.tf
+infra/terraform.tfvars
+infra/terraform.tfvars.example
+infra/variables.tf
+```
+
+The lock file is tracked. The downloaded provider and the local copy of the backend settings
+are in `infra/.terraform/`, which Git ignores. In part B the state is not on this machine at all.
+
+**A check that failed, and the fix.** After the real deployment of part B, the same check
+failed on this machine, before the Makefile had `TF_DATA_DIR`:
+
+```bash
+make tf-check
+```
+
+```text
+[...]
+docker run --rm --user $(id -u):$(id -g) --env HOME=/tmp --volume "/home/tester/workspace/devops-assignment-teracyte/infra":/infra --workdir /infra teracyte-terraform init -backend=false -input=false -lockfile=readonly
+╷
+│ Error: unable to build authorizer for Storage API: could not configure AzureCli Authorizer: could not parse Azure CLI version: launching Azure CLI: exec: "az": executable file not found in $PATH
+│ 
+│ 
+╵
+make: *** [Makefile:260: tf-check] Error 1
+```
+
+The folder was still connected to the real state, so `init` tried to sign in. With the checks
+in their own folder, the output at the top of this part is the passing run, from the same
+folder in the same state. The reason is in the decisions file, stage 5.
 
 ### Example inputs
 
@@ -1059,8 +1097,9 @@ model_lock_days        = 180
 | Runs, candidates, datasets in use | `work` | none | - |
 
 All four are private containers of one account, `azurerm_storage_account.main`, where public
-access and shared keys are turned off. The diagram of where the storage sits is the table
-"Where everything runs" in [ARCHITECTURE_AND_DECISIONS.md](ARCHITECTURE_AND_DECISIONS.md).
+access and shared keys are turned off. Where the storage sits in the whole design is the
+table "Where everything runs" in [ARCHITECTURE_AND_DECISIONS.md](ARCHITECTURE_AND_DECISIONS.md),
+the placement table of the cloud task.
 
 ### Part B: a real deployment and cleanup from this machine (optional)
 

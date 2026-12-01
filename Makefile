@@ -263,7 +263,7 @@ tf-check: build-terraform ## Check the Terraform code: format, providers, syntax
 	$(TERRAFORM) init -backend=false -input=false -lockfile=readonly
 	$(TERRAFORM) validate
 
-tf-lint: build-tflint ## Lint the Terraform code: unused names, missing descriptions
+tf-lint: build-tflint ## Lint the Terraform code: unused names, missing version constraints
 	# The folder is mounted read-only: the linter only reads the files.
 	docker run --rm --volume "$(CURDIR)/infra":/data:ro $(TFLINT_IMAGE)
 
