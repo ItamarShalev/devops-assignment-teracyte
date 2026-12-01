@@ -70,7 +70,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     # One apply at a time, in its own group, so a plan can never push it out of the queue.
-    # If two merges wait, GitHub keeps the newer one, and it applies both changes.
+    # If two merges wait, GitHub keeps one of them. When it keeps the older, the check below
+    # stops it, and the newest run is started again by hand: infra/README.md says how.
     concurrency:
       group: ci-infra-apply
       cancel-in-progress: false
