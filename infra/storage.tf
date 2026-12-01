@@ -36,8 +36,9 @@ resource "azurerm_storage_account" "main" {
 
   # Not added here: a "lifecycle { prevent_destroy = true }" block. With it Terraform refuses
   # any plan that would delete this account, for example after a change of its name, which
-  # would delete all the data. It is left out so that the cleanup command of this exercise
-  # stays one plain command. In production it belongs here, and on the containers.
+  # would delete all the data. It is left out for one reason only: this exercise must show
+  # a cleanup command, and with the block "terraform destroy" would need a code change
+  # first. A real environment must have it, here and on the containers.
 }
 
 resource "azurerm_storage_container" "this" {
@@ -48,9 +49,10 @@ resource "azurerm_storage_container" "this" {
   container_access_type = "private"
 }
 
-# Promoted models and their datasets cannot be changed or deleted for the lock period.
-# The policy is not locked for good, because that cannot be undone. Locking it is a
-# deliberate change of this file, through a pull request.
+# While this policy exists, promoted models and their datasets cannot be changed or
+# deleted for the lock period. The policy is not locked for good, because that cannot be
+# undone, so a person with the right role can still remove it, and "terraform destroy"
+# does remove it. Locking it is a deliberate change of this file, through a pull request.
 resource "azurerm_storage_container_immutability_policy" "models" {
   storage_container_resource_manager_id = azurerm_storage_container.this["models"].id
   immutability_period_in_days           = var.model_lock_days

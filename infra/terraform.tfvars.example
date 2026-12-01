@@ -1,4 +1,6 @@
-# Example inputs. Copy this file to terraform.tfvars and change the name.
+# Example inputs: every input, with the value this project uses. The real inputs of the
+# deployed environment are in terraform.tfvars, which is in Git. For another environment,
+# change the name there; do not copy this file over it.
 # No credentials belong here: Terraform signs in with the Azure CLI or with the
 # identity of the CI job.
 
