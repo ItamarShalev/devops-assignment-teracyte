@@ -1770,7 +1770,7 @@ make: *** [Makefile:154: analysis] Error 1
 exit code: 2
 ```
 
-The run stopped at its first step, before any file or row was written.
+The run stopped at its first step, before any output of the experiment or any row was written.
 
 **The same id without `make`.** The container has its own user, so it is another owner too:
 
@@ -2002,5 +2002,23 @@ gh api repos/ItamarShalev/devops-assignment-teracyte/releases/latest --jq '{tag_
 {"immutable":true,"prerelease":false,"tag_name":"model-v2"}
 ```
 
-Not run in this check: `make download` and `make verify MODEL=production`, which need the
-shared model store. Dev's workflow runs both on every pull request that changes its paths.
+The check ended with the shutdown:
+
+```bash
+make down; echo "exit code: $?"
+```
+
+```text
+[...]
+ Container devops-assignment-teracyte-clean-postgres-1 Removed
+ Network devops-assignment-teracyte-clean_default Removing
+ Network devops-assignment-teracyte-clean_default Removed
+exit code: 0
+```
+
+Not run in this check: `make help` and `make help-all`, which only print the list of
+commands; and `make download` and `make verify MODEL=production`, which need the shared
+model store. Dev's workflow runs these two on every pull request that changes its paths.
+
+Two unit tests were added after this run, so `make test` shows 10 passed here. The run of
+`make test-dev` in the failure recovery part above is the later one, with 12.
