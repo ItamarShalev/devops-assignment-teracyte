@@ -8,7 +8,8 @@ You must have Docker with Compose, and `git`. Nothing else has to be installed o
 
 These tools help, and are not a must:
 
-- `make` gives every command a short name. `make help` lists them, and `make -n <target>`
+- `make` gives every command a short name. `make help` lists them, each with its settings
+  and an example, and `make -n <target>`
   prints the plain commands of a target. For almost every target they also run without `make`.
 - `curl` is used by `make smoke` to call the API.
 - `gh`, the GitHub CLI, is used only by `make download`, to get a published model from the
