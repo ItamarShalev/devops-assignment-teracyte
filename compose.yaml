@@ -33,6 +33,10 @@ services:
       interval: 5s
       timeout: 3s
       retries: 20
+      # While the service starts, check every second, so "up --wait" does not sit out a
+      # whole interval. After the start period the normal interval applies.
+      start_period: 30s
+      start_interval: 1s
     # Measured peak: 110 MiB, after serving requests.
     deploy:
       resources:
@@ -51,6 +55,8 @@ services:
       interval: 10s
       timeout: 8s
       retries: 10
+      start_period: 60s
+      start_interval: 2s
     # Measured peak: 210 MiB, including the health check, which starts one more Python process
     # every 10 seconds.
     deploy:
