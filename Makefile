@@ -20,6 +20,9 @@ PYTEST := python -m pytest -q -p no:cacheprovider
 # MODEL=production or MODEL=v1 makes the analysis and the verifier use that version.
 # Empty: Dev's fixture.
 MODEL_FLAG := $(if $(MODEL),--model $(MODEL))
+# ARGS="..." adds flags of the tool itself to the end of its command, for the rare case
+# that has no setting here. It is free text typed by a person, and CI never sets it.
+ARGS ?=
 # A digest that no real file has. "verify-fail" uses it as the expected value.
 WRONG_SHA256 := 0000000000000000000000000000000000000000000000000000000000000000
 
@@ -42,11 +45,23 @@ check-names:
 
 # ---- Help ----
 
-# The names below are commands, not files that make should look for.
+# The list is built from this file, so it cannot go out of date:
+#   "# ---- Title ----" starts a group, "## text" after a target is its one-line description,
+#   and "#? text" lines right above a target are its settings and an example.
 .PHONY: help
-help: ## List the commands
-	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) \
-		| awk -F ':.*## ' '{printf "%-15s %s\n", $$1, $$2}'
+#? e.g. make help
+help: ## List the commands, each with its settings and an example
+	@awk -F ':.*## ' ' \
+		/^# ---- / { gsub(/^# -+ | -+$$/, ""); group = $$0; next } \
+		/^#\? /    { notes[++count] = substr($$0, 4); next } \
+		/^[a-z-]+:.*## / { \
+			if (group != "") { printf "\n%s\n", group; group = "" } \
+			printf "  %-16s %s\n", $$1, $$2; \
+			for (i = 1; i <= count; i++) printf "  %-16s   %s\n", "", notes[i]; \
+		} \
+		{ count = 0 }' $(MAKEFILE_LIST)
+	@printf '\n%s\n' 'Every setting is given as NAME=value after the command.'
+	@printf '%s\n' 'To see the plain commands of a target without running them: make -n <target>'
 
 # ---- Images and unit tests ----
 
@@ -54,6 +69,7 @@ help: ## List the commands
 # less than a second when nothing changed, and old code can never run by mistake.
 
 .PHONY: build build-dev build-ml test test-dev test-ml
+#? e.g. make build
 build: build-dev build-ml ## Build both images
 
 build-dev: ## Build Dev's image: API, worker, analysis
@@ -62,6 +78,7 @@ build-dev: ## Build Dev's image: API, worker, analysis
 build-ml: ## Build Data/ML's image: training
 	docker build --target train --tag $(TRAIN_IMAGE) .
 
+#? e.g. make test
 test: test-dev test-ml ## Run all tests
 
 test-dev: build-dev ## Run Dev's tests inside the runtime image
@@ -73,6 +90,7 @@ test-ml: build-ml ## Run the Data/ML tests inside the train image
 # ---- Dependencies ----
 
 .PHONY: lock lock-check
+#? e.g. make lock      (run it after changing a requirement file)
 lock: ## Write requirements.lock: the exact versions that both images install
 	# The "tools" stage has only Python and uv, the same ones the images use.
 	# It copies no project files, so this works even when the lock is missing.
@@ -89,6 +107,8 @@ lock-check: lock ## Fail if requirements.lock no longer matches the requirement 
 # ---- Run the services and one analysis ----
 
 .PHONY: up down fixtures analysis smoke
+#? API_PORT=<port>    host port of the API (default: 8000)
+#? e.g. make up API_PORT=9000
 up: ## Start the databases, the API and the worker, and wait until all are healthy
 	$(COMPOSE) up --detach --build --wait
 
@@ -98,10 +118,17 @@ down: ## Stop everything. The data volume is kept
 fixtures: build-dev ## Generate the five test images and the mock model, inside a container
 	$(IN_ANALYSIS) python -m scripts.generate_mock_data
 
-analysis: check-names build-dev ## Run the analysis once. EXPERIMENT=<id> names it, MODEL=<v> too
-	$(IN_ANALYSIS) python -m scripts.run_local --experiment-id $(EXPERIMENT) $(MODEL_FLAG)
+#? EXPERIMENT=<id>    name of the run (default: demo-local)
+#? MODEL=<version>    a published version, or "production" (default: Dev's fixture)
+#? ARGS="<flags>"     more flags for scripts.run_local
+#? e.g. make analysis EXPERIMENT=run-7 MODEL=production
+analysis: check-names build-dev ## Run the analysis once
+	$(IN_ANALYSIS) python -m scripts.run_local --experiment-id $(EXPERIMENT) $(MODEL_FLAG) $(ARGS)
 
-smoke: check-names ## Check the API results and a Celery export for EXPERIMENT
+#? EXPERIMENT=<id>    the run to read (default: demo-local)
+#? API_PORT=<port>    host port of the API (default: 8000)
+#? e.g. make smoke EXPERIMENT=run-7
+smoke: check-names ## Check the API results and a Celery export of one run
 	curl --fail --silent $(API_URL)/experiments/$(EXPERIMENT)/results
 	@echo
 	# Remove an old report first, so the file found below was written by this export.
@@ -119,8 +146,12 @@ smoke: check-names ## Check the API results and a Celery export for EXPERIMENT
 # ---- Verify an experiment ----
 
 .PHONY: verify verify-fail verify-timeout
+#? MODEL=<version>    a published version, or "production" (default: Dev's fixture)
+#? ARGS="<flags>"     more flags for tests.e2e_verify, such as --timeout <seconds>
+#? e.g. make verify MODEL=production
+#? e.g. make verify ARGS="--timeout 60"
 verify: check-names build-dev ## Run one analysis and verify its results in PostgreSQL and MongoDB
-	$(IN_ANALYSIS) python -m tests.e2e_verify $(MODEL_FLAG)
+	$(IN_ANALYSIS) python -m tests.e2e_verify $(MODEL_FLAG) $(ARGS)
 
 verify-fail: check-names build-dev ## Prove the check can fail: a wrong digest must exit with 1
 	$(IN_ANALYSIS) python -m tests.e2e_verify $(MODEL_FLAG) --expected-sha256 $(WRONG_SHA256); \
@@ -148,11 +179,17 @@ LIMIT_FLAG := $(if $(MAX_MSE),--max-mse $(MAX_MSE))
 .PHONY: train publish gate promote
 # RUN names one training run. It has no default, so two runs never overwrite each other
 # by accident, and "publish" always says which run it takes.
+#? RUN=<name>         required: the name of this training run
+#? e.g. make train RUN=exp-1
 train: check-names build-ml ## Train and evaluate the toy model as RUN, into the model store
 	@test -n "$(RUN)" || { echo "usage: make train RUN=exp-1"; exit 1; }
 	$(COMPOSE) run --rm train \
 		python -m examples.model_lifecycle.train --output-dir /model-store/_runs/$(RUN)
 
+#? VERSION=<name>     required: the name the candidate gets
+#? RUN=<name>         required: the training run to take the model from
+#? MAX_MSE=<number>   highest test MSE that passes (default: 0.001)
+#? e.g. make publish VERSION=v3 RUN=exp-1
 publish: check-names build-ml ## Make the model of RUN the candidate VERSION, if it passes
 	@test -n "$(VERSION)" && test -n "$(RUN)" \
 		|| { echo "usage: make publish VERSION=v1 RUN=exp-1"; exit 1; }
@@ -163,10 +200,16 @@ publish: check-names build-ml ## Make the model of RUN the candidate VERSION, if
 	mv $(CANDIDATE).tmp $(CANDIDATE)
 	cat $(CANDIDATE)
 
+#? VERSION=<name>     required
+#? MAX_MSE=<number>   highest test MSE that passes (default: 0.001)
+#? e.g. make gate VERSION=v3
 gate: check-names build-ml ## Check that VERSION in the model store is still what was published
 	@test -n "$(VERSION)" || { echo "usage: make gate VERSION=v1"; exit 1; }
 	$(HANDOFF) gate --version $(VERSION) $(LIMIT_FLAG)
 
+#? VERSION=<name>     required
+#? MAX_MSE=<number>   highest test MSE that passes (default: 0.001)
+#? e.g. make promote VERSION=v3
 promote: check-names build-ml ## Select VERSION for production, only if it passes the gate
 	@test -n "$(VERSION)" || { echo "usage: make promote VERSION=v1"; exit 1; }
 	# Write to a temporary file first: a version that fails the gate leaves the pointer untouched.
@@ -220,6 +263,10 @@ fetch: check-names
 	mkdir -p $(FETCHED)
 	gh release download model-$(WANTED) --dir $(FETCHED) --clobber
 
+#? VERSION=<name>     required: a version, or "production"
+#? FROM=<folder>      use files saved by hand, and skip GitHub
+#? e.g. make download VERSION=production
+#? e.g. make download VERSION=v2 FROM=~/Downloads/model-v2
 download: check-names build-ml ## Get VERSION, or VERSION=production, into the model store
 	@test "$$VERSION" != production || test -f $(POINTER) \
 		|| { echo "no production release yet: $(POINTER) is missing"; exit 1; }
@@ -257,12 +304,14 @@ build-tflint: ## Build the TFLint image: the version pinned in infra/Dockerfile
 tf-lock: build-terraform ## Write infra/.terraform.lock.hcl: the exact provider version
 	$(TERRAFORM) init -backend=false -input=false -upgrade
 
+#? e.g. make tf-check
 tf-check: build-terraform ## Check the Terraform code: format, providers, syntax. No cloud access
 	$(TERRAFORM) fmt -check -recursive
 	# The lock file is only read: a provider that it does not name fails the check.
 	$(TERRAFORM) init -backend=false -input=false -lockfile=readonly
 	$(TERRAFORM) validate
 
+#? e.g. make tf-lint
 tf-lint: build-tflint ## Lint the Terraform code: unused names, missing version constraints
 	# The folder is mounted read-only: the linter only reads the files.
 	docker run --rm --volume "$(CURDIR)/infra":/data:ro $(TFLINT_IMAGE)
@@ -287,8 +336,13 @@ TERRAFORM_CLOUD := docker run --rm --user $$(id -u):$$(id -g) --env HOME=/tmp $(
 tf-init: build-terraform ## Connect Terraform to the shared state
 	$(TERRAFORM_CLOUD) init -input=false -lockfile=readonly $(TF_BACKEND)
 
+#? Runs in the ci-infra workflow, which signs in to Azure. On a laptop use terraform itself.
+#? ARGS="<flags>"     more flags for terraform plan
+#? e.g. make tf-plan ARGS="-destroy"
 tf-plan: tf-init ## Show what would change in Azure, without changing anything
-	$(TERRAFORM_CLOUD) plan -input=false -lock-timeout=5m
+	$(TERRAFORM_CLOUD) plan -input=false -lock-timeout=5m $(ARGS)
 
+#? Runs in the ci-infra workflow, which signs in to Azure. On a laptop use terraform itself.
+#? ARGS="<flags>"     more flags for terraform apply
 tf-apply: tf-init ## Create or change the storage in Azure
-	$(TERRAFORM_CLOUD) apply -input=false -auto-approve -lock-timeout=5m
+	$(TERRAFORM_CLOUD) apply -input=false -auto-approve -lock-timeout=5m $(ARGS)
