@@ -977,6 +977,31 @@ terraform init -backend=false
 terraform validate
 ```
 
+First, the three commands as the task writes them, in a fresh clone of the branch at commit
+`8abc79e`, with Terraform 1.17.2 installed on the machine:
+
+```bash
+terraform fmt -check -recursive; echo "exit code: $?"
+terraform init -backend=false; echo "exit code: $?"
+terraform validate; echo "exit code: $?"
+```
+
+```text
+exit code: 0
+Initializing provider plugins...
+- Reusing version 5.15.0 of hashicorp/azurerm from the dependency lock file
+- Installing hashicorp/azurerm v5.15.0...
+- Installed hashicorp/azurerm v5.15.0 (signed by HashiCorp)
+
+Terraform has been successfully initialized!
+[...]
+exit code: 0
+Success! The configuration is valid.
+
+exit code: 0
+```
+
+Second, the same three through `make`, which is what CI runs.
 `make tf-check` runs exactly these three, in the Terraform image that `infra/Dockerfile` pins,
 so a clean machine needs only Docker. It adds two flags to `init`: no questions, and the lock
 file is only read.
@@ -1398,6 +1423,52 @@ gh variable list --json name --jq '[.[].name]'
 ["AZURE_CLIENT_ID","AZURE_SUBSCRIPTION_ID","AZURE_TENANT_ID"]
 ["TFSTATE_RESOURCE_GROUP","TFSTATE_STORAGE_ACCOUNT"]
 ```
+
+**After the review: the plan signs in as an identity that can only read.** The review of
+this pull request found that the plan ran with the identity that can change the subscription.
+A second identity was created for it, and the first one no longer trusts a pull request.
+What each identity may do, and for which job Azure trusts it:
+
+```bash
+az role assignment list --assignee <principal of id-github-terraform-plan> --all --query '[].roleDefinitionName' --output tsv
+az role assignment list --assignee <principal of id-github-terraform> --all --query '[].roleDefinitionName' --output tsv
+az identity federated-credential list --identity-name id-github-terraform-plan --resource-group rg-terraform-state --query '[].subject' --output tsv
+az identity federated-credential list --identity-name id-github-terraform --resource-group rg-terraform-state --query '[].subject' --output tsv
+```
+
+```text
+Reader
+Storage Blob Data Reader
+Contributor
+Storage Blob Data Contributor
+<repository>:pull_request
+<repository>:environment:production
+```
+
+In the last two lines the start of each subject, the repository with its ids, is replaced
+with `<repository>`. The repository now has four secrets: the three above and
+`AZURE_PLAN_CLIENT_ID`.
+
+The plan with the read-only identity, [run 46573417628](https://github.com/ItamarShalev/devops-assignment-teracyte/actions/runs/46573417628):
+
+```bash
+gh run view 46573417628 --json conclusion,jobs --jq '"\(.conclusion) | " + ([.jobs[] | "\(.name): \(.conclusion)"] | join(", "))'
+```
+
+```text
+success | plan: success, apply: skipped
+```
+
+```text
+[...]
+Successfully configured the backend "azurerm"! Terraform will automatically
+[...]
+Plan: 8 to add, 0 to change, 0 to destroy.
+```
+
+**The setup commands.** The commands in `infra/README.md` were run as they are written, on a
+throwaway resource group, with a trust subject that no job can match and without the role
+that can change the subscription. All of them passed, and the group was deleted after it.
 
 The apply after a merge, and the cleanup after it, are not recorded here yet: they happen
 only when this pull request is merged.
