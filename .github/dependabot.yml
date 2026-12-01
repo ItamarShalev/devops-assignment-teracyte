@@ -16,6 +16,14 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    ignore:
+      # A new Python version is a decision of the teams, not a routine update: the lock
+      # file and the digest of the trained model depend on it. The bot still proposes a
+      # new digest of the same version, which carries the security fixes.
+      - dependency-name: python
+        update-types:
+          - version-update:semver-major
+          - version-update:semver-minor
 
   # The Terraform image in infra/Dockerfile
   - package-ecosystem: docker
