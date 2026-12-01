@@ -12,6 +12,9 @@ on:
   push:
     branches: [main]
     paths: *infra-paths
+  # By hand, from the Actions tab, on main: applies the head of main. It is the way out
+  # when an apply was stopped because a newer commit had already reached main.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -65,8 +68,9 @@ jobs:
     # by the author of the commit. This holds because the repository allows only rebase
     # and squash merges, which keep the author of the pull request.
     if: >-
-      github.event_name == 'push' &&
-      github.event.head_commit.author.name != 'dependabot[bot]'
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' &&
+      github.event.head_commit.author.name != 'dependabot[bot]')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     # One apply at a time, in its own group, so a plan can never push it out of the queue.

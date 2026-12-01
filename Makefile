@@ -41,14 +41,14 @@ WRONG_SHA256 := 0000000000000000000000000000000000000000000000000000000000000000
 
 # ---- Safe names ----
 
-# VERSION, RUN, MODEL, EXPERIMENT and OWNER become parts of paths and of command lines, so
-# only simple names are allowed: the same rule as check_name in scripts/handoff.py.
+# VERSION, RUN, MODEL and EXPERIMENT become parts of paths and of command lines, so only
+# simple names are allowed: the same rule as check_name in scripts/handoff.py.
 # The check reads the values from the environment and never pastes them into a command,
 # so the shell cannot run a value such as "a;id". Make syntax, a "$", is stopped at the
 # top of this file. It is the first step of every target that uses one of these names.
 .PHONY: check-names
 check-names:
-	@for name in VERSION RUN MODEL EXPERIMENT WANTED OWNER; do \
+	@for name in VERSION RUN MODEL EXPERIMENT WANTED; do \
 		case "$$(printenv "$$name")" in \
 			*[!A-Za-z0-9._-]*|[!A-Za-z0-9]*) \
 				echo "invalid $$name: use only letters, digits, dot, dash and underscore"; \
@@ -59,7 +59,15 @@ check-names:
 		*[!0-9.eE+-]*) echo "invalid MAX_MSE: use a number such as 0.001"; exit 1;; \
 	esac
 	@case "$$API_PORT" in \
-		*[!0-9]*) echo "invalid API_PORT: use a number such as 8000"; exit 1;; \
+		""|*[!0-9]*) echo "invalid API_PORT: use a number such as 8000"; exit 1;; \
+	esac
+
+# The owner is a login name, and a login name may start with an underscore, so it has its
+# own check. Only the target that passes an owner to the runner uses it.
+.PHONY: check-owner
+check-owner:
+	@case "$$OWNER" in \
+		""|*[!A-Za-z0-9._-]*) echo "invalid OWNER: use a simple name, such as dana"; exit 1;; \
 	esac
 
 # ---- Help ----
@@ -153,7 +161,7 @@ fixtures: build-dev ## Generate the five test images and the mock model, inside 
 #? ARGS="<flags>"     more flags for scripts.run_local, such as --resume
 #? e.g. make analysis EXPERIMENT=run-7 MODEL=production
 #? e.g. make analysis EXPERIMENT=run-7 ARGS="--resume"
-analysis: check-names build-dev ## Run the analysis once
+analysis: check-names check-owner build-dev ## Run the analysis once
 	$(IN_ANALYSIS) python -m scripts.run_local --experiment-id $(EXPERIMENT) --owner $(OWNER) \
 		$(MODEL_FLAG) $(ARGS)
 
