@@ -104,24 +104,16 @@ The document grows with the stages. Evidence for every claim is in [EVIDENCE.md]
 
 ### CI from the start
 
-- **Decision:** The two workflows were added in the second pull request, together with the image and
-  before the Compose stage. They started with only a build and the unit tests, and each stage adds
-  its own steps.
-- **Why:** I wanted a standard from the beginning, not checks that arrive at the end. From then on,
-  every code change to `main` builds and passes the tests on a clean machine. So a problem shows up
-  in the pull request that caused it.
-- **Alternative:** Build everything first and add CI as the last step.
-- **Trade-off:** Each pull request waits for its run. Docs-only changes skip CI because of the
-  path filters. `main` is protected: a change enters only through a pull request. The checks
-  are not marked as required, because a workflow that a path filter skips would then block
-  the merge for good; I merged only after green CI. In a team, one job that always runs
-  would be the required check.
-  The workflows install nothing: Docker, Compose and `make` come with the GitHub runner image
-  `ubuntu-24.04`. A self-hosted runner would need them installed first.
-- **Also:** Actions are pinned by commit hash and the two base images by digest, because a tag can be
-  moved to other content. Dependabot proposes their updates. It is told to ignore a new minor or
-  major version of Python, because people decide that; a new digest of the same version is still
-  proposed. The database images in `compose.yaml` are still tags only.
+- **Decision:** the two workflows came in the second pull request, with only a build and the
+  unit tests, and each stage added its own steps.
+- **Why:** a problem shows up in the pull request that caused it, not at the end.
+- **Alternative:** build everything first and add CI as the last step.
+- **Trade-off:** `main` is protected, so a change enters only through a pull request, but the
+  checks are not marked as required: a workflow that a path filter skips would then block the
+  merge for good. In a team, one job that always runs would be the required check.
+- **Also:** actions are pinned by commit and the two base images by digest, and Dependabot
+  proposes their updates, except a new minor or major version of Python, which people decide.
+  The database images in `compose.yaml` are still tags only.
 
 ### Not done in this stage
 
@@ -671,24 +663,16 @@ runs" in stage 4, and it is reused here: this stage builds its rows for datasets
 - **In a real environment** it is added, on the account and on the containers, together with
   a delete lock on the resource group and a policy on `models` that is locked for good.
 
-### Versions
+### Versions, and where the checks run
 
-- `required_version` and the provider constraint are in `infra/terraform.tf`. The exact provider
-  build is in the committed `.terraform.lock.hcl`, and the checks read it without changing it.
-- The exact Terraform version is the image pinned in `infra/Dockerfile`, by tag and digest, so
-  Dependabot proposes its updates like for the other images.
-- **Alternative:** Terraform installed on every machine and on the runner by a setup action.
-- **Trade-off:** one more small Dockerfile. It is a separate file so that a version bump does
-  not start the Data/ML workflow.
-
-### Where the checks run
-
-- `make tf-check` runs format, init without a backend, and validate. `make tf-lint` runs TFLint.
-  Both run in the job `terraform` of `ci-core-dev.yml`, as the task says: in the Dev workflow.
-- That job has **no cloud credentials**, and nothing in it can reach Azure.
-- **Alternative for the linter:** leave it out, because `validate` already finds broken code.
-  It stays because it finds what `validate` does not, an unused variable or a missing version
-  constraint, and it adds only seconds.
+- The Terraform and provider constraints are in `infra/terraform.tf`, and the exact provider
+  build is in the committed `.terraform.lock.hcl`. The exact Terraform version is the image
+  pinned in `infra/Dockerfile`, which Dependabot updates like the other images.
+- `make tf-check` (format, init without a backend, validate) and `make tf-lint` run in the job
+  `terraform` of `ci-core-dev.yml`, the Dev workflow. That job has **no cloud credentials**.
+- **Alternatives:** Terraform installed on each machine by a setup action; no linter, because
+  `validate` already finds broken code. The linter stays for what `validate` misses: an unused
+  variable or a missing version constraint.
 
 ### Credentials
 
@@ -725,34 +709,19 @@ runs" in stage 4, and it is reused here: this stage builds its rows for datasets
 ### The deployment workflow (optional extra)
 
 - **Decision:** a separate workflow, `ci-infra.yml`. A pull request that changes `infra/` shows
-  the plan. A merge to `main` applies it.
+  the plan, and a merge to `main` applies it. The approval is the merge: only the owner can
+  merge, and the plan is in the pull request before it.
 - **How this fits the task text:** the team-support task gives a Terraform change to the Dev
   workflow with "no cloud credentials or apply", and the Terraform task lists a cloud plan and
   apply as optional. Both hold here: the required checks are a job of the Dev workflow with no
   credentials, and the plan and apply are a workflow of their own.
-- **The approval is the merge.** Only the owner can merge into `main`, and the plan is in the
-  pull request before it. The apply job plans again and then applies; no plan file is passed
-  between runs.
 - **Alternatives:** apply by a manual button; a required reviewer on the `production`
-  environment. The second is the right gate, and GitHub does not offer it for a private
-  repository on this plan.
-- **Dependabot never starts a real run.** GitHub gives its pull requests no secrets, so a plan
-  cannot sign in, and the job is skipped. After a merge the push comes from the person who
-  merged, so the apply job looks at the author of the commit. That is reliable because the
-  repository allows only rebase and squash merges, which keep the author.
-- **Trade-off:** a version bump from the bot is checked by format, validate and lint, and meets
-  Azure only at the next change made by a person. The same happens when a person adds a commit
-  to the bot's pull request and it is squashed.
-- A running job is never cancelled, because it holds the lock on the state. Applies wait in
-  their own queue. If two merges wait, GitHub keeps the newer, and it applies both changes.
-- The plan takes no lock on the state, because its identity cannot write there. A plan that
-  reads the state in the middle of an apply can show a wrong picture; the next run corrects it.
-- An apply runs only for the commit that is the head of `main` at that moment. A run of an
-  older commit, such as a run that somebody starts again, stops before it changes anything.
-- **Known limit:** the workflow starts on changes in `infra/` and in its own file. A change
-  to the `tf-plan` or `tf-apply` target in the Makefile is first used by the next such change.
-- Who may merge and which merge kinds are allowed are settings of the repository, not code.
-  The evidence prints them.
+  environment, which is the right gate and is not offered for a private repository on this plan.
+- **Trade-off:** the apply makes a new plan from the merged code, so it is not the very plan
+  that was read. Dependabot never starts a real run, so a version bump of the bot meets Azure
+  only at the next change made by a person.
+- How the workflow behaves in each case, such as two merges in a row, a run of an old commit
+  or a pull request of the bot, is in [infra/README.md](infra/README.md).
 
 ### Charges, and what gets deleted
 
