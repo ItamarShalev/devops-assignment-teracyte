@@ -51,7 +51,7 @@ class Command(ABC):
 
     @property
     def name(self) -> str:
-        """The command name: the class name in snake_case, so PromoteModel is promote_model."""
+        """The command name: the class name in snake_case, so Publish is publish."""
         return re.sub(r"(?<!^)(?=[A-Z])", "_", type(self).__name__).lower()
 
     def add_arguments(self, parser: ArgumentParser) -> None:

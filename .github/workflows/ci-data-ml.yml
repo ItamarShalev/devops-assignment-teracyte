@@ -122,7 +122,8 @@ jobs:
       contents: write
     env:
       GH_TOKEN: ${{ github.token }}
-      # Inputs go through the environment, never straight into a command line.
+      # Inputs go through the environment, so the shell never reads them as code. The
+      # Makefile then refuses a "$" in them, which make itself would read as make syntax.
       RUN_NAME: ${{ inputs.run }}
       VERSION_NAME: ${{ inputs.version }}
     steps:

@@ -25,6 +25,14 @@ def file_sha256(path: Path) -> str:
         return hashlib.file_digest(opened, "sha256").hexdigest()
 
 
+def login_name() -> str:
+    """Return the login name, or the user id when the user has no name (some containers)."""
+    try:
+        return getpass.getuser()
+    except (KeyError, OSError):
+        return str(os.getuid())
+
+
 def output_is_valid(
     inference: Path, inputs: Path, experiment_id: str, image_id: str,
     image_sha256: str, model_sha256: str,
@@ -64,10 +72,12 @@ def main() -> None:
     )
     # People share the databases and the storage. An experiment id belongs to who used it first.
     parser.add_argument(
-        "--owner", default=getpass.getuser(),
-        help="who runs this experiment; another owner cannot run the same id",
+        "--owner",
+        help="who runs this experiment (default: the login name); "
+        "another owner cannot run the same id",
     )
     args = parser.parse_args()
+    owner: str = args.owner or login_name()
     data_dir = ROOT / "data"
     manifest_path = data_dir / "manifest.json"
     if not manifest_path.exists():
@@ -98,10 +108,10 @@ def main() -> None:
         try:
             mongo["experiments"]["experiments"].update_one(
                 # Matches only an experiment of this owner, or one that has no owner yet.
-                {"_id": args.experiment_id, "owner": {"$in": [args.owner, None]}},
+                {"_id": args.experiment_id, "owner": {"$in": [owner, None]}},
                 {"$set": {
                     "image_ids": manifest["image_ids"], "status": "PENDING",
-                    "created_at": datetime.now(timezone.utc), "owner": args.owner,
+                    "created_at": datetime.now(timezone.utc), "owner": owner,
                  },
                  "$unset": {"completed_at": "", "result_count": ""}},
                 upsert=True,
@@ -109,8 +119,12 @@ def main() -> None:
         except DuplicateKeyError:
             # The id exists and belongs to somebody else: the database refused to create it
             # again. This is one operation, so two people at the same moment cannot both win.
+            existing: dict = mongo["experiments"]["experiments"].find_one(
+                {"_id": args.experiment_id}, {"owner": 1}
+            ) or {}
             sys.exit(
-                f"experiment {args.experiment_id} belongs to another owner: choose another id"
+                f"experiment {args.experiment_id} belongs to {existing.get('owner')}, and this "
+                f"run is by {owner}: choose another experiment id"
             )
     work_dir = data_dir / "work" / args.experiment_id
     # Hashed once, and only for a resume: it is compared with the digest in each saved output.

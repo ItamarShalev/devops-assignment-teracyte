@@ -1,6 +1,14 @@
 # Every command of the project is defined here, once.
 # People and CI run the same names. Run "make help" for the list.
 
+# ---- Settings from outside: checked by make itself, before anything else ----
+
+# A setting given on the command line is read by make before any shell sees it, and make
+# would run a "$(shell ...)" that is written inside it. So a "$" in one of these settings
+# stops make here. "value" gives the text as it was typed, without running it.
+GIVEN := VERSION RUN MODEL EXPERIMENT OWNER FROM MAX_MSE API_PORT
+$(foreach n,$(GIVEN),$(if $(findstring $$,$(value $n)),$(error $n must not contain "$$")))
+
 # ---- Settings. Each one can be changed from the command line: make smoke API_PORT=9000 ----
 
 RUNTIME_IMAGE ?= teracyte-runtime
@@ -33,20 +41,23 @@ WRONG_SHA256 := 0000000000000000000000000000000000000000000000000000000000000000
 
 # ---- Safe names ----
 
-# VERSION, RUN, MODEL and EXPERIMENT become parts of paths and of command lines, so only simple
-# names are allowed: the same rule as check_name in scripts/handoff.py.
+# VERSION, RUN, MODEL, EXPERIMENT and OWNER become parts of paths and of command lines, so
+# only simple names are allowed: the same rule as check_name in scripts/handoff.py.
 # The check reads the values from the environment and never pastes them into a command,
-# so a value such as "a;id" cannot run anything. It is the first step of every target
-# that uses one of these names.
+# so the shell cannot run a value such as "a;id". Make syntax, a "$", is stopped at the
+# top of this file. It is the first step of every target that uses one of these names.
 .PHONY: check-names
 check-names:
-	@for value in "$$VERSION" "$$RUN" "$$MODEL" "$$EXPERIMENT" "$$WANTED" "$$OWNER"; do \
-		case "$$value" in \
+	@for name in VERSION RUN MODEL EXPERIMENT WANTED OWNER; do \
+		case "$$(printenv "$$name")" in \
 			*[!A-Za-z0-9._-]*|[!A-Za-z0-9]*) \
-				echo "invalid name: use only letters, digits, dot, dash and underscore"; \
+				echo "invalid $$name: use only letters, digits, dot, dash and underscore"; \
 				exit 1;; \
 		esac; \
 	done
+	@case "$$MAX_MSE" in \
+		*[!0-9.eE+-]*) echo "invalid MAX_MSE: use a number such as 0.001"; exit 1;; \
+	esac
 
 # ---- Help ----
 
