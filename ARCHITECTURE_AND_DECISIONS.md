@@ -3,6 +3,19 @@
 One short paragraph per major choice: the decision, why, one alternative and the trade-off.
 The document grows with the stages. Evidence for every claim is in [EVIDENCE.md](EVIDENCE.md).
 
+**Where each task is.** A stage is one task of the assignment, in the order they were done.
+
+| Task of the assignment | In this file | In EVIDENCE.md | State |
+|---|---|---|---|
+| Containerize the workloads | Stage 1 | Stage 0 (the starter as received), Stage 1 | built and run |
+| Verify an experiment | Stage 2 | Stage 2 | built and run |
+| Support notebook-to-model delivery and Dev | Stage 3 | Stage 3 | built and run; training apart from CI is design |
+| Plan a cost-conscious cloud deployment | Stage 4, and `docs/cloud-prices.md` | none: design and calculation, nothing was run | design |
+| Implement storage with Terraform | Stage 5 | Stage 5 | built; the real deployment is an optional extra |
+| Optional: failure recovery | Optional task: failure recovery | the same name | built and run |
+| Optional: isolated development environments | Optional task: isolated development | the same name | the owner rule is built and run; the cluster part is design |
+| Optional: Argo, training platform, portable storage | - | - | not attempted |
+
 ## Stage 1: the workloads in containers
 
 ### One Dockerfile, two targets
@@ -98,22 +111,25 @@ The document grows with the stages. Evidence for every claim is in [EVIDENCE.md]
   every code change to `main` builds and passes the tests on a clean machine. So a problem shows up
   in the pull request that caused it.
 - **Alternative:** Build everything first and add CI as the last step.
-- **Trade-off:** Each pull request waits for the run: about 20 seconds at first, about 80 seconds now.
-  Docs-only changes skip CI because of the path filters. GitHub does not enforce the rule here: a
-  private repository on the free plan has no branch protection, so I kept it myself: I merged only
-  after green CI. In a team I would make the checks required.
+- **Trade-off:** Each pull request waits for its run. Docs-only changes skip CI because of the
+  path filters. `main` is protected: a change enters only through a pull request. The checks
+  are not marked as required, because a workflow that a path filter skips would then block
+  the merge for good; I merged only after green CI. In a team, one job that always runs
+  would be the required check.
   The workflows install nothing: Docker, Compose and `make` come with the GitHub runner image
   `ubuntu-24.04`. A self-hosted runner would need them installed first.
 - **Also:** Actions are pinned by commit hash and the two base images by digest, because a tag can be
-  moved to other content. Dependabot is configured to update them, but has not opened a pull request
-  here yet. The database images in `compose.yaml` are still tags only.
+  moved to other content. Dependabot proposes their updates. It is told to ignore a new minor or
+  major version of Python, because people decide that; a new digest of the same version is still
+  proposed. The database images in `compose.yaml` are still tags only.
 
 ### Not done in this stage
 
 - **The limits are not tested under load.** They come from five test images and a few requests,
   and the databases have no limits.
 - **Both images also contain tests.** That is how `make test` runs them inside the images.
-  A production image would not ship them.
+  The runtime image also holds the failure injection of the recovery demo, `tests/inject`,
+  which does nothing unless a run asks for it. A production image would ship neither.
 - **No cold build time on my machine.** The build in EVIDENCE.md used the local Docker cache. On a
   clean GitHub runner, building the runtime image and running the unit tests took 15 seconds.
 
@@ -248,7 +264,8 @@ flowchart TD
   small file. A model of 1.5 GiB needs storage that uploads in parts.
   `make download` needs `gh`, the GitHub CLI, on the machine. When it is missing or not logged
   in, the command says so and explains how to get the files by hand.
-- **Who can change a published model?** The repository has release immutability on, so the
+- **Who can change a published model?** The repository has release immutability on (the
+  setting is printed in EVIDENCE, final checks), so the
   files of a published release cannot be replaced, added or deleted. Limit: a person with
   write access can still create or delete a whole release by hand. A wrong file is still
   caught: the gate checks the digest before a promotion and on every download, and
@@ -637,7 +654,8 @@ runs" in stage 4, and it is reused here: this stage builds its rows for datasets
   that time a file can be added and read, not changed or deleted.
 - The policy is **not locked for good**. A locked policy can never be shortened or removed, so
   locking is a deliberate change, made once through a pull request, when the company is sure.
-- 180 days is the half year chosen in stage 4. After it a model can be deleted again.
+- 180 days is half a year: a year was judged too long a promise for a small company. After
+  it a model can be deleted again.
 - **Alternative:** no lock, and trust the access rules alone.
 - **Trade-off:** while the policy is unlocked, a person with the right role can remove it,
   and `terraform destroy` removes it too. It protects against a mistake with a file, not
@@ -708,6 +726,10 @@ runs" in stage 4, and it is reused here: this stage builds its rows for datasets
 
 - **Decision:** a separate workflow, `ci-infra.yml`. A pull request that changes `infra/` shows
   the plan. A merge to `main` applies it.
+- **How this fits the task text:** the team-support task gives a Terraform change to the Dev
+  workflow with "no cloud credentials or apply", and the Terraform task lists a cloud plan and
+  apply as optional. Both hold here: the required checks are a job of the Dev workflow with no
+  credentials, and the plan and apply are a workflow of their own.
 - **The approval is the merge.** Only the owner can merge into `main`, and the plan is in the
   pull request before it. The apply job plans again and then applies; no plan file is passed
   between runs.
@@ -751,9 +773,9 @@ runs" in stage 4, and it is reused here: this stage builds its rows for datasets
 
 - An Azure subscription, and a role that may create a resource group and a storage account.
 - A storage account name that is free in all of Azure.
-- For the optional deployment: the state account, the identity that GitHub signs in as with its
-  two trust rules, three secrets and two variables in the repository, and the `production`
-  environment.
+- For the optional deployment: the state account, the two identities that GitHub signs in as,
+  each with one trust rule, four secrets and two variables in the repository, and the
+  `production` environment.
 - Internet access to the Terraform registry, to download the provider.
 
 ### How Azure resources keep the interfaces portable
@@ -851,6 +873,9 @@ match it.
   For five images this is not seen; for the 50 MiB model it is under a second.
 - **A change in a shared script:** `scripts/run_local.py` is on Dev's path, so Dev's workflow
   checks this change, and the unit tests of the rule run with Dev's tests.
+- **Also not covered:** a change in the code of a step. An output that older code made looks
+  valid to this rule. The image that ran the step would be the identity to record, and it
+  is not recorded.
 - **Not built:** the image digest inside the output file of the inference step itself, which
   is the better place for it, and a report that finds experiments left in the gap.
 
@@ -893,6 +918,11 @@ the name it already uses.
   The same owner can run the id again, which a retry needs.
 - **No configuration:** the owner is the login name, and the Makefile passes it. Nobody types
   it, and there is no file to keep per person.
+- **Where it can surprise:** a run that is started without `make`, such as
+  `docker compose run --rm analysis`, runs as the user of the container, `app`, and is
+  refused on an id that a person owns. `make verify` and `make recover` make their own ids,
+  so they are not affected. A user without a name, as a pod can have, becomes the owner as
+  its number.
 - **Alternatives:** a rule that an id starts with the person's name, which nothing checks; a
   database and a set of ports per person, which is ten environments again.
 - **Trade-off:** this stops mistakes, not a person who lies about the name. In the cluster the

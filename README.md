@@ -29,8 +29,10 @@ For example, this is how `make help-all` shows one command:
   analysis         Run the analysis once
                      EXPERIMENT=<id>    name of the run (default: demo-local)
                      MODEL=<version>    a published version or "production" (default: Dev's fixture)
-                     ARGS="<flags>"     more flags for scripts.run_local
+                     OWNER=<name>       default: your login name; an id of another owner is refused
+                     ARGS="<flags>"     more flags for scripts.run_local, such as --resume
                      e.g. make analysis EXPERIMENT=run-7 MODEL=production
+                     e.g. make analysis EXPERIMENT=run-7 ARGS="--resume"
 ```
 
 Every setting is given as `NAME=value` after the command.
@@ -53,6 +55,10 @@ make down            # stop everything; the data volume is kept
 
 - The verifier exits with 0 when all checks pass, 1 when a check fails, 2 when the analysis fails
   or the results cannot be read, and 3 on timeout (180 seconds by default). Through `make`, any failure is a nonzero exit code.
+- An experiment id belongs to the person who used it first. `make analysis` passes your
+  login name as the owner, and a run on an id of another owner is refused. A run that is
+  started without `make`, such as `docker compose run --rm analysis`, runs as the user of
+  the container, so give it its own experiment id.
 - `make test` runs the unit tests of both teams inside their images.
 - `make lock` writes `requirements.lock` again. Run it after changing a requirement file.
 - `docker compose --profile jobs down --volumes` also deletes the generated data.

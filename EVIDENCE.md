@@ -977,8 +977,9 @@ terraform init -backend=false
 terraform validate
 ```
 
-First, the three commands as the task writes them, in a fresh clone of the branch at commit
-`8abc79e`, with Terraform 1.17.2 installed on the machine:
+First, the three commands as the task writes them, in a fresh clone of the pull request
+branch at its commit `8abc79e` (the rebase merge gave the same change another hash on
+`main`), with Terraform 1.17.2 installed on the machine:
 
 ```bash
 terraform fmt -check -recursive; echo "exit code: $?"
@@ -1468,7 +1469,27 @@ Plan: 8 to add, 0 to change, 0 to destroy.
 
 **The setup commands.** The commands in `infra/README.md` were run as they are written, on a
 throwaway resource group, with a trust subject that no job can match and without the role
-that can change the subscription. All of them passed, and the group was deleted after it.
+that can change the subscription. Each ran through a small wrapper that prints `OK` when
+the command exits with 0. The group was deleted after it.
+
+```text
+OK   group create
+OK   storage account create
+OK   container create
+OK   state id read
+OK   role for me on state
+OK   prefix read
+OK   plan identity create
+OK   plan federated credential
+OK   plan role Reader
+OK   plan role state reader
+OK   apply identity create
+OK   apply federated credential
+OK   apply role state contributor
+OK   client id read
+OK   tenant id read
+OK   environment PUT (same settings as now)
+```
 
 ### Part D: the merge applies, and the laptop cleans up (optional)
 
@@ -1659,8 +1680,8 @@ The lines of the Docker build and of the containers are cut. Nothing else is.
 - **B4** is the retry with `--resume`: the runner keeps the two valid outputs and computes the
   other three, 9.5 seconds in place of 12.7.
 
-The rule that decides whether an output may be kept has its own unit tests, six cases, in
-`tests/test_resume.py`. They run with Dev's tests:
+The rule that decides whether an output may be kept has its own unit tests, seven of them,
+in `tests/test_resume.py`. They run with Dev's tests:
 
 ```bash
 make test-dev
@@ -1668,12 +1689,13 @@ make test-dev
 
 ```text
 [...]
-docker run --rm teracyte-runtime python -m pytest -q -p no:cacheprovider tests/test_starter.py tests/test_aggregation.py tests/test_resume.py
-.........                                                                [100%]
-9 passed in 0.73s
+docker run --rm teracyte-runtime python -m pytest -q -p no:cacheprovider \
+	tests/test_starter.py tests/test_aggregation.py tests/test_resume.py
+..........                                                               [100%]
+10 passed in 1.23s
 ```
 
-The normal verifier still passes after the change to the runner (`make verify`, exit code 0).
+The verifier after this change is in the final checks, at the end of this file.
 
 ## Optional task: isolated development on shared infrastructure
 
@@ -1685,19 +1707,21 @@ given by hand as `OWNER`, and each chose an experiment id and a model.
 model, developer B the published version `v2`:
 
 ```bash
-make analysis EXPERIMENT=iso-demo-a OWNER=dana &
-make analysis EXPERIMENT=iso-demo-b OWNER=noam MODEL=v2 &
+( make analysis EXPERIMENT=iso-demo-a OWNER=dana > data/iso-a.txt 2>&1; echo "exit code: $?" >> data/iso-a.txt ) &
+( make analysis EXPERIMENT=iso-demo-b OWNER=noam MODEL=v2 > data/iso-b.txt 2>&1; echo "exit code: $?" >> data/iso-b.txt ) &
 wait
+tail -n 2 data/iso-a.txt data/iso-b.txt
 ```
 
 ```text
-[...]
+==> data/iso-a.txt <==
 {"experiment_id": "iso-demo-a", "image_count": 5, "status": "COMPLETED"}
-[...]
-{"experiment_id": "iso-demo-b", "image_count": 5, "status": "COMPLETED"}
-```
+exit code: 0
 
-Both exit codes were 0.
+==> data/iso-b.txt <==
+{"experiment_id": "iso-demo-b", "image_count": 5, "status": "COMPLETED"}
+exit code: 0
+```
 
 **Developer B tries the experiment id of developer A:**
 
@@ -1706,17 +1730,32 @@ make analysis EXPERIMENT=iso-demo-a OWNER=noam MODEL=v2; echo "exit code: $?"
 ```
 
 ```text
+docker build --target runtime --tag teracyte-runtime .
 [...]
-experiment iso-demo-a belongs to another owner: choose another id
-
-make: *** [Makefile:143: analysis] Error 1
+docker compose run --rm analysis python -m scripts.run_local --experiment-id iso-demo-a --owner noam \
+	--model v2
+[...]
+experiment iso-demo-a belongs to dana, and this run is by noam: choose another experiment id
+make: *** [Makefile:154: analysis] Error 1
 exit code: 2
 ```
 
 The run stopped at its first step, before any file or row was written.
 
+**The same id without `make`.** The container has its own user, so it is another owner too:
+
+```bash
+docker compose run --rm analysis python -m scripts.run_local --experiment-id iso-demo-a; echo "exit code: $?"
+```
+
+```text
+[...]
+experiment iso-demo-a belongs to dana, and this run is by app: choose another experiment id
+exit code: 1
+```
+
 **The records stay apart, and A's results are still A's.** The model digest of `iso-demo-a`
-is still the fixture's, after B's refused attempt with another model:
+is still the fixture's, after the two refused attempts:
 
 ```bash
 docker compose exec -T postgres psql -U starter -d experiments -c "SELECT experiment_id, count(*) AS images, left(min(model_sha256), 12) AS model FROM image_metrics WHERE experiment_id LIKE 'iso-demo-%' GROUP BY experiment_id ORDER BY experiment_id"
@@ -1752,6 +1791,5 @@ data/work/iso-demo-a
 data/work/iso-demo-b
 ```
 
-After the change, the unit tests, `make verify` and `make recover` passed again (exit code 0
-each). What is not shown here because it is design only: namespaces, quotas and expiry in a
-cluster. They are in the decisions file.
+Not shown here, because it is design only: namespaces, quotas and expiry in a cluster. They
+are in the decisions file.
