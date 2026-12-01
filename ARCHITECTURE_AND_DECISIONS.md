@@ -393,11 +393,14 @@ Azure list prices. It holds:
 
 ### Where everything runs
 
-Provider: Azure, one region, one Kubernetes cluster. By price and by how often Spot nodes are
-taken the region would be Sweden Central (the comparison is in the prices file). Where the
-cameras and today's data are, and any rule on where data may be kept, come before that.
-The diagram in Stage 3 shows the path of
-a model; this table shows where each part of it runs.
+Provider: Azure, one region, one Kubernetes cluster. The region is chosen in two steps.
+First come the conditions that are not about price: a regulation on where data may be kept,
+where the cameras and today's data are, and customers in a certain place for whom the speed
+of the API really matters. Among the regions that pass these, price and how often Spot nodes
+are taken decide; by those two it would be Sweden Central (the comparison is in the prices
+file).
+
+The diagram in Stage 3 shows the path of a model; this table shows where each part of it runs.
 
 | Part | Where it runs | Capacity |
 |---|---|---|
@@ -537,8 +540,9 @@ Worksheet rates: hot 0.02 and cool 0.01 USD per GiB-month, 1 GiB = 1,024 MiB, 30
   on a timer, into object storage and not on the node's disk, which is lost with the node. It
   writes the new one to its own folder, then a small "latest" file that names it, and only
   then removes the oldest. A save that is cut in the middle changes nothing. Kubernetes then
-  starts the same job on another node, without counting the eviction as a failure, and it
-  continues from the checkpoint that the "latest" file names.
+  starts the same job on another node, and it continues from the checkpoint that the
+  "latest" file names. The job has a pod failure policy that ignores evictions, so they do
+  not use up its retries; its time limit has to allow for them.
 - **What a checkpoint costs:** time on the GPU for every save, and the work since the last
   save at every interruption. A shorter interval loses less and saves more often. Spot pays
   while interruptions are rare, so the rate is checked before choosing a machine size.
@@ -563,9 +567,10 @@ Stage 3 lists what changes for the model handoff. This is the outline for the wh
 - **Verification:** For about two weeks the old side serves customers and the new side is a
   test environment. A branch holds its configuration, and real experiments run from it with
   `make verify` until all pass. The two sides do not sync.
-- **The switch:** at night. Registration of new experiments pauses for a few minutes while the
-  API keeps answering reads. Open analyses finish, the databases are copied once, and one pull
-  request changes the addresses. An experiment runs on the new side before registration opens.
+- **The switch:** at night. Registration of new experiments and export requests pause for a
+  few minutes while the API keeps answering reads. Open analyses finish and the export queue
+  empties, because the queue itself is not moved. Then the databases are copied once, and one
+  pull request changes the addresses. An experiment runs on the new side before they reopen.
 - **Rollback:** revert that pull request. While writes are still paused it loses nothing;
   after they reopen, the new data has to be copied back first.
 - **Provider dependencies that remain:** the Terraform code for storage and network, the names
