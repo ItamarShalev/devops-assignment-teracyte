@@ -48,18 +48,27 @@ check-names:
 # The list is built from this file, so it cannot go out of date:
 #   "# ---- Title ----" starts a group, "## text" after a target is its one-line description,
 #   and "#? text" lines right above a target are its settings and an example.
-.PHONY: help
-#? e.g. make help
-help: ## List the commands, each with its settings and an example
-	@awk -F ':.*## ' ' \
-		/^# ---- / { gsub(/^# -+ | -+$$/, ""); group = $$0; next } \
-		/^#\? /    { notes[++count] = substr($$0, 4); next } \
-		/^[a-z-]+:.*## / { \
-			if (group != "") { printf "\n%s\n", group; group = "" } \
-			printf "  %-16s %s\n", $$1, $$2; \
-			for (i = 1; i <= count; i++) printf "  %-16s   %s\n", "", notes[i]; \
-		} \
-		{ count = 0 }' $(MAKEFILE_LIST)
+# "help" prints one line per command. "help-all" adds the "#?" lines.
+define HELP_PROGRAM
+/^# ---- / { gsub(/^# -+ | -+$$/, ""); group = $$0; next }
+/^#\? /    { notes[++count] = substr($$0, 4); next }
+/^[a-z-]+:.*## / {
+	if (group != "") { printf "\n%s\n", group; group = "" }
+	printf "  %-16s %s\n", $$1, $$2
+	if (all) for (i = 1; i <= count; i++) printf "  %-16s   %s\n", "", notes[i]
+}
+{ count = 0 }
+endef
+export HELP_PROGRAM
+HELP := awk -F ':.*\#\# '
+
+.PHONY: help help-all
+help: ## List the commands, one line each
+	@$(HELP) "$$HELP_PROGRAM" $(MAKEFILE_LIST)
+	@printf '\n%s\n' 'The settings and an example of every command: make help-all'
+
+help-all: ## List the commands, each with its settings and an example
+	@$(HELP) -v all=1 "$$HELP_PROGRAM" $(MAKEFILE_LIST)
 	@printf '\n%s\n' 'Every setting is given as NAME=value after the command.'
 	@printf '%s\n' 'To see the plain commands of a target without running them: make -n <target>'
 
