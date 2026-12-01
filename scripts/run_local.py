@@ -17,12 +17,46 @@ from scripts.generate_mock_data import generate_data
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def file_sha256(path: Path) -> str:
+    """Return the SHA-256 of a file."""
+    with path.open("rb") as opened:
+        return hashlib.file_digest(opened, "sha256").hexdigest()
+
+
+def output_is_valid(
+    inference: Path, inputs: Path, experiment_id: str, image_id: str,
+    image_sha256: str, model_sha256: str,
+) -> bool:
+    """A saved output may be used again only for the same experiment, image and model.
+
+    "inference" is the output file of the inference step. "inputs" is the record that this
+    runner writes next to it, with the digest of the image the output was made from.
+    """
+    try:
+        output: dict = json.loads(inference.read_text())
+        recorded: dict = json.loads(inputs.read_text())
+    except (OSError, json.JSONDecodeError):
+        # Missing, or cut in the middle by a kill: compute it again.
+        return False
+    return (
+        output.get("experiment_id") == experiment_id
+        and output.get("image_id") == image_id
+        and output.get("model_sha256") == model_sha256
+        and recorded.get("image_sha256") == image_sha256
+    )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Run the starter pipeline locally")
     parser.add_argument("--experiment-id", default="demo-local")
     # Lets a published model be chosen from outside, without editing the generated manifest.
     parser.add_argument("--model", help='a published version such as v1, or "production"')
     parser.add_argument("--model-path", help="default: the model named in data/manifest.json")
+    # For a retry after an interruption. Without it every image is computed again.
+    parser.add_argument(
+        "--resume", action="store_true",
+        help="keep an inference output whose experiment, image and model did not change",
+    )
     args = parser.parse_args()
     data_dir = ROOT / "data"
     manifest_path = data_dir / "manifest.json"
@@ -58,10 +92,22 @@ def main() -> None:
             upsert=True,
         )
     work_dir = data_dir / "work" / args.experiment_id
+    # Hashed once, and only for a resume: it is compared with the digest in each saved output.
+    model_sha256: str = file_sha256(ROOT / model_path) if args.resume else ""
     for image_id in manifest["image_ids"]:
         image_path = data_dir / "objects" / "raw" / f"{image_id}.png"
         image_work = work_dir / image_id
         preprocess = image_work / "preprocess.json"
+        inference: Path = image_work / "inference.json"
+        inputs: Path = image_work / "inputs.json"
+        image_sha256: str = file_sha256(image_path)
+        if args.resume and output_is_valid(
+            inference, inputs, args.experiment_id, image_id, image_sha256, model_sha256
+        ):
+            print(json.dumps({"image_id": image_id, "reused": True}))
+            continue
+        # The record describes the output next to it, so it goes before the output is replaced.
+        inputs.unlink(missing_ok=True)
         subprocess.run([
             sys.executable, "-m", "pipelines.steps.preprocess.run", "--experiment-id", args.experiment_id,
             "--image-id", image_id, "--image-path", str(image_path),
@@ -72,8 +118,11 @@ def main() -> None:
             sys.executable, "-m", "pipelines.steps.ml_infer.run", "--experiment-id", args.experiment_id,
             "--image-id", image_id, "--image-path", str(image_path),
             "--preprocess", str(preprocess), "--model-path", model_path,
-            "--output", str(image_work / "inference.json"),
+            "--output", str(inference),
         ], cwd=ROOT, check=True)
+        # Written only after the inference finished: a killed run leaves no record,
+        # and its image is computed again.
+        inputs.write_text(json.dumps({"image_sha256": image_sha256}) + "\n")
     subprocess.run([
         sys.executable, "-m", "pipelines.steps.db_update.run", "--experiment-id", args.experiment_id,
         "--results-dir", str(work_dir),
