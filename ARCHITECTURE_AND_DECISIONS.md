@@ -639,15 +639,19 @@ runs" in stage 4, and it is reused here: this stage builds its rows for datasets
   locking is a deliberate change, made once through a pull request, when the company is sure.
 - 180 days is the half year chosen in stage 4. After it a model can be deleted again.
 - **Alternative:** no lock, and trust the access rules alone.
-- **Trade-off:** while the policy is unlocked, a person with the right role can remove it.
+- **Trade-off:** while the policy is unlocked, a person with the right role can remove it,
+  and `terraform destroy` removes it too. It protects against a mistake with a file, not
+  against deleting the whole environment.
 
 ### No `prevent_destroy`
 
 - **Decision:** the account has no `lifecycle { prevent_destroy = true }`. The file says so in
   a comment.
-- **Why:** the task asks for a documented cleanup command. With this setting the cleanup would
-  need a code change first.
-- **In production** the setting is added, together with a delete lock on the resource group.
+- **Why, and it is the only reason:** this exercise must show a cleanup command, and with the
+  setting `terraform destroy` would need a code change first. On its own merits the setting
+  should be there.
+- **In a real environment** it is added, on the account and on the containers, together with
+  a delete lock on the resource group and a policy on `models` that is locked for good.
 
 ### Versions
 
@@ -672,12 +676,18 @@ runs" in stage 4, and it is reused here: this stage builds its rows for datasets
 
 - **No key or password exists anywhere.** The account refuses shared keys, and Terraform itself
   signs in with an identity (`storage_use_azuread`).
-- **A person** signs in with the Azure CLI. **The CI job** signs in with OIDC: GitHub gives the
-  job a short-lived token, and Azure trusts it only for this repository, and only for a pull
-  request or for the `production` environment.
-- GitHub stores three identifiers of the Azure side: client, tenant and subscription. They are
-  **not credentials**, nobody can sign in with them. They are stored as secrets for one reason:
-  GitHub then hides them in every log line.
+- **A person** signs in with the Azure CLI. **A CI job** signs in with OIDC: GitHub gives the
+  job a short-lived token, and Azure trusts it only for this repository.
+- **Two identities, by what the job may do.** The plan of a pull request runs code that nobody
+  approved yet, so its identity can only read: the subscription, and the state. The apply
+  runs after the merge, in the `production` environment, and only its identity can change
+  anything. Azure trusts the first only for a pull request and the second only for that
+  environment, so a pull request can never sign in as the one that changes things.
+- **Alternative:** one identity for both jobs. It is simpler, and it lets anyone who can push a
+  branch change the subscription before a merge.
+- GitHub stores four identifiers of the Azure side: the two clients, the tenant and the
+  subscription. They are **not credentials**, nobody can sign in with them. They are stored
+  as secrets for one reason: GitHub then hides them in every log line.
 - **Trade-off:** the hiding works on full values only. Terraform shortens a long resource id in
   its "still working" lines, so the workflow also hides the first part of the subscription id.
 
@@ -713,11 +723,11 @@ runs" in stage 4, and it is reused here: this stage builds its rows for datasets
   to the bot's pull request and it is squashed.
 - A running job is never cancelled, because it holds the lock on the state. Applies wait in
   their own queue. If two merges wait, GitHub keeps the newer, and it applies both changes.
-- **Known limit 1:** the plan of a pull request runs with the same identity as the apply, and
-  that identity can change the subscription. So anyone who can push a branch here can run code
-  with it, before any merge. Today that is one person, and a fork gets no token at all.
-  **For production:** a second identity for plans that can only read.
-- **Known limit 2:** the workflow starts on changes in `infra/` and in its own file. A change
+- The plan takes no lock on the state, because its identity cannot write there. A plan that
+  reads the state in the middle of an apply can show a wrong picture; the next run corrects it.
+- An apply runs only for the commit that is the head of `main` at that moment. A run of an
+  older commit, such as a run that somebody starts again, stops before it changes anything.
+- **Known limit:** the workflow starts on changes in `infra/` and in its own file. A change
   to the `tf-plan` or `tf-apply` target in the Makefile is first used by the next such change.
 - Who may merge and which merge kinds are allowed are settings of the repository, not code.
   The evidence prints them.
@@ -732,9 +742,10 @@ runs" in stage 4, and it is reused here: this stage builds its rows for datasets
   (stage 4). The real list prices are in [docs/cloud-prices.md](docs/cloud-prices.md).
 - **What the rules delete:** every raw image and every mask older than 30 days, for good. There
   is no soft delete for a single file, so a wrong rule cannot be undone.
-- **What cleanup deletes:** `terraform destroy` removes the account with everything in it,
-  images and working files included. One thing stops it on purpose: a file in `models` that is
-  still inside its 180 days.
+- **What cleanup deletes:** `terraform destroy` removes the account with everything in it:
+  images, working files, and the models too, also inside their 180 days. It first removes the
+  retention policy, which Azure allows while the policy is not locked for good. Nothing in
+  this code stops it, and that is what `prevent_destroy` above is for.
 
 ### External dependencies
 
