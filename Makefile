@@ -234,3 +234,61 @@ download: check-names build-ml ## Get VERSION, or VERSION=production, into the m
 	folder=$$(realpath "$${FROM:-$(FETCHED)}"); \
 	$(COMPOSE) run --rm --volume "$$folder":/download:ro train \
 		python -m scripts.handoff install --version $(WANTED) --source /download $(LIMIT_FLAG)
+
+# ---- Terraform: the storage ----
+
+TERRAFORM_IMAGE ?= teracyte-terraform
+TFLINT_IMAGE    ?= teracyte-tflint
+# Runs Terraform in infra/ as the current user, so the files it writes are not owned by root.
+# The checks keep their working files in their own folder. Without it, a folder that was
+# once connected to the real state makes "init -backend=false" try to sign in to Azure.
+TERRAFORM := docker run --rm --user $$(id -u):$$(id -g) --env HOME=/tmp \
+	--env TF_DATA_DIR=.terraform/check \
+	--volume "$(CURDIR)/infra":/infra --workdir /infra $(TERRAFORM_IMAGE)
+
+.PHONY: build-terraform build-tflint tf-lock tf-check tf-lint
+# "-" builds from the file alone. The folder, with the downloaded providers, is not sent.
+build-terraform: ## Build the Terraform image: the version pinned in infra/Dockerfile
+	docker build --target terraform --tag $(TERRAFORM_IMAGE) - < infra/Dockerfile
+
+build-tflint: ## Build the TFLint image: the version pinned in infra/Dockerfile
+	docker build --target tflint --tag $(TFLINT_IMAGE) - < infra/Dockerfile
+
+tf-lock: build-terraform ## Write infra/.terraform.lock.hcl: the exact provider version
+	$(TERRAFORM) init -backend=false -input=false -upgrade
+
+tf-check: build-terraform ## Check the Terraform code: format, providers, syntax. No cloud access
+	$(TERRAFORM) fmt -check -recursive
+	# The lock file is only read: a provider that it does not name fails the check.
+	$(TERRAFORM) init -backend=false -input=false -lockfile=readonly
+	$(TERRAFORM) validate
+
+tf-lint: build-tflint ## Lint the Terraform code: unused names, missing descriptions
+	# The folder is mounted read-only: the linter only reads the files.
+	docker run --rm --volume "$(CURDIR)/infra":/data:ro $(TFLINT_IMAGE)
+
+# ---- Terraform: the deployment (run by the ci-infra workflow) ----
+
+# Where the shared state lives. The two values come from the caller: in CI from the
+# repository variables.
+TF_BACKEND := -backend-config=resource_group_name=$(TFSTATE_RESOURCE_GROUP)
+TF_BACKEND += -backend-config=storage_account_name=$(TFSTATE_STORAGE_ACCOUNT)
+
+# The sign-in values pass from the CI job into the container by name only,
+# so no value is written here or shown in the command.
+TF_SIGN_IN := --env ARM_USE_OIDC --env ARM_CLIENT_ID --env ARM_TENANT_ID
+TF_SIGN_IN += --env ARM_SUBSCRIPTION_ID
+TF_SIGN_IN += --env ACTIONS_ID_TOKEN_REQUEST_URL --env ACTIONS_ID_TOKEN_REQUEST_TOKEN
+
+TERRAFORM_CLOUD := docker run --rm --user $$(id -u):$$(id -g) --env HOME=/tmp $(TF_SIGN_IN) \
+	--volume "$(CURDIR)/infra":/infra --workdir /infra $(TERRAFORM_IMAGE)
+
+.PHONY: tf-init tf-plan tf-apply
+tf-init: build-terraform ## Connect Terraform to the shared state
+	$(TERRAFORM_CLOUD) init -input=false -lockfile=readonly $(TF_BACKEND)
+
+tf-plan: tf-init ## Show what would change in Azure, without changing anything
+	$(TERRAFORM_CLOUD) plan -input=false -lock-timeout=5m
+
+tf-apply: tf-init ## Create or change the storage in Azure
+	$(TERRAFORM_CLOUD) apply -input=false -auto-approve -lock-timeout=5m
