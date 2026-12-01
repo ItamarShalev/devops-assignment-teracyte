@@ -827,8 +827,8 @@ match it.
   a retry with the runner resets the status and removes the old completion fields first.
 - **The order has one weak side:** during the gap, and after a failure there, PostgreSQL holds
   rows of an experiment that is not completed. A reader must check the status in MongoDB
-  first. The API endpoint for results reads only PostgreSQL; this is written here and not
-  changed, because it is the application of Dev.
+  first. The API does: its results endpoint returns rows only when the status is `COMPLETED`.
+  Anything that reads the table directly has to do the same.
 
 ### When a saved inference output may be used again
 
@@ -862,10 +862,13 @@ match it.
 - **Conflicting reports:** every export of one experiment writes the same file name, and its
   content comes only from the rows in PostgreSQL. Two exports at once write the same content,
   so the last one wins and nothing conflicts.
-- **Incomplete reports, two ways they can happen today:** the file is written in place, so a
-  reader can see half of it for a moment; and the task does not look at the status, so an
-  export during the gap of boundary A reports an experiment that is not completed.
-- **What would prevent both, as design only, because the task is the application of Dev:**
-  export only when the status is `COMPLETED`; write to a temporary file and rename it;
+- **Incomplete reports, what prevents them today:** the API queues an export only when the
+  status is `COMPLETED`, and answers 409 otherwise. So an experiment left in the gap of
+  boundary A cannot be exported.
+- **Two small holes that remain:** the file is written in place, so a reader can see half of
+  it for a moment. And the task itself does not look at the status: an export that was
+  queued just before a retry started reads rows while the retry replaces them.
+- **What would close them, as design only, because the task is the application of Dev:**
+  write to a temporary file and rename it; check the status again inside the task;
   acknowledge late with a small bounded number of retries, which is safe because the task
   can run twice.
