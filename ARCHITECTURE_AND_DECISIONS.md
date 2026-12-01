@@ -777,3 +777,9 @@ runs" in stage 4, and it is reused here: this stage builds its rows for datasets
   never see the saved connection.
 - **How I checked:** the same command on the same folder, still connected to the real state,
   passed. Both outputs are in EVIDENCE, stage 5, part A.
+
+A second issue, in CI: the first plan was refused by Azure, because GitHub names the repository
+in its token with numeric ids and the trust rule had the plain name. The error itself printed
+the name that was sent. After the rule was changed the plan passed; both runs are in EVIDENCE,
+stage 5, part C. The ids make the rule stricter: a new repository with the same name does not
+match it.
