@@ -8,14 +8,34 @@ You must have Docker with Compose, and `git`. Nothing else has to be installed o
 
 These tools help, and are not a must:
 
-- `make` gives every command a short name. `make help` lists them, `make help-all` adds the
-  settings and an example of each, and `make -n <target>`
-  prints the plain commands of a target. For almost every target they also run without `make`.
+- `make` gives every command a short name, and `make -n <target>` prints the plain commands
+  of a target. For almost every target they also run without `make`.
 - `curl` is used by `make smoke` to call the API.
 - `gh`, the GitHub CLI, is used only by `make download`, to get a published model from the
   shared model store. Without it, the same files can be saved by hand from the Releases page.
   In production nobody downloads a model to a laptop: the analysis reads it from object
   storage. If people need models there, they use the tool of that storage (on Azure, `az`).
+
+**Finding a command.** There are two lists, both built from the Makefile itself:
+
+```bash
+make help            # every command in one line, by group
+make help-all        # the same list, and under each command its settings and an example
+```
+
+For example, this is how `make help-all` shows one command:
+
+```text
+  analysis         Run the analysis once
+                     EXPERIMENT=<id>    name of the run (default: demo-local)
+                     MODEL=<version>    a published version or "production" (default: Dev's fixture)
+                     ARGS="<flags>"     more flags for scripts.run_local
+                     e.g. make analysis EXPERIMENT=run-7 MODEL=production
+```
+
+Every setting is given as `NAME=value` after the command.
+
+**The usual order:**
 
 ```bash
 make up              # build the image, start the databases, the API and the worker, wait until all are healthy
@@ -28,8 +48,6 @@ make verify-timeout  # a one-second limit; the target passes only when the analy
 make down            # stop everything; the data volume is kept
 ```
 
-- `make analysis EXPERIMENT=<id>` names the run (default `demo-local`). `make smoke` reads the same variable.
-- `API_PORT=<port>` moves the API to another host port (default `8000`). Pass it to `make up` and to `make smoke`.
 - The verifier exits with 0 when all checks pass, 1 when a check fails, 2 when the analysis fails
   or the results cannot be read, and 3 on timeout (180 seconds by default). Through `make`, any failure is a nonzero exit code.
 - `make test` runs the unit tests of both teams inside their images.
@@ -43,36 +61,11 @@ make tf-check        # format, init without a backend, validate
 make tf-lint         # TFLint
 ```
 
-A real deployment is optional and is not needed to review this repository. It creates resources
-in an Azure subscription, so it costs money once data is stored. Before the first one, these
-must exist, and they are created once by a person, not by Terraform:
-
-1. An Azure subscription, with the Azure CLI signed in (`az login`).
-2. A storage account for the Terraform state, with a container named `tfstate`, shared keys off,
-   and the role "Storage Blob Data Contributor" on it for whoever runs Terraform.
-3. In `infra/terraform.tfvars`, a storage account name that is free in all of Azure. The file
-   holds the inputs of the deployed environment, and `infra/terraform.tfvars.example` shows
-   every input. No credential ever goes into either file.
-4. Only for the workflow `ci-infra`: a user-assigned managed identity that trusts this
-   repository (one federated credential for `pull_request`, one for the environment
-   `production`; the subject starts with the prefix that
-   `gh api repos/<owner>/<repo>/actions/oidc/customization/sub` prints), with the roles "Contributor" on the subscription and "Storage Blob Data
-   Contributor" on the state account; the secrets `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` and
-   `AZURE_SUBSCRIPTION_ID`; the variables `TFSTATE_RESOURCE_GROUP` and
-   `TFSTATE_STORAGE_ACCOUNT`; and the environment `production`, limited to protected branches.
-
-From a laptop, with Terraform 1.17 installed, in `infra/`:
-
-```bash
-export ARM_SUBSCRIPTION_ID=$(az account show --query id --output tsv)
-terraform init -backend-config=resource_group_name=<state group> -backend-config=storage_account_name=<state account>
-terraform plan       # show what would change
-terraform apply      # deploy
-terraform destroy    # cleanup: removes the storage account and everything in it
-```
-
-Through GitHub: a pull request that changes `infra/` shows the plan in the workflow `ci-infra`,
-and merging it applies the plan. Cleanup is always `terraform destroy` from a laptop.
+A real deployment is optional and is not needed to review this repository. It creates
+resources in an Azure subscription, so it costs money once data is stored. The one-time setup
+(the place for the Terraform state, the two identities that GitHub signs in as, and what GitHub
+has to know), the deployment and the cleanup are all in [infra/README.md](infra/README.md), as
+commands to copy.
 
 The commands that train, publish and promote a model are in [models/README.md](models/README.md).
 The real output of these commands is in [EVIDENCE.md](EVIDENCE.md).
