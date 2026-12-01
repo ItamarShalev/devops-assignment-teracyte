@@ -78,6 +78,10 @@ jobs:
       - name: Prove that the time limit stops the analysis
         run: make verify-timeout
 
+      # Optional task: the analysis is killed between the two databases, then retried.
+      - name: Prove that an interrupted analysis can be retried safely
+        run: make recover
+
       # Model-consumer check with the real model: this runner starts with an empty model store,
       # so the release that production uses is downloaded and checked against its digest in Git.
       - name: Download the production model

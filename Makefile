@@ -153,6 +153,13 @@ smoke: check-names ## Check the API results and a Celery export of one run
 	$(COMPOSE) exec -T worker test -s data/objects/reports/$(EXPERIMENT).json
 	$(COMPOSE) logs --tail 3 worker
 
+# ---- Failure recovery (optional task) ----
+
+.PHONY: recover
+#? e.g. make recover
+recover: build-dev ## Kill an analysis before it marks completion, then retry and verify
+	$(IN_ANALYSIS) python -m tests.recovery_demo
+
 # ---- Verify an experiment ----
 
 .PHONY: verify verify-fail verify-timeout
