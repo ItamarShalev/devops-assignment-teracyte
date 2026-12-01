@@ -1,6 +1,7 @@
 """Sequential baseline runner; Argo orchestration is an optional extension."""
 
 import argparse
+import getpass
 import hashlib
 import json
 import os
@@ -10,6 +11,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from pymongo import MongoClient
+from pymongo.errors import DuplicateKeyError
 
 from scripts.generate_mock_data import generate_data
 
@@ -60,6 +62,11 @@ def main() -> None:
         "--resume", action="store_true",
         help="keep an inference output whose experiment, image and model did not change",
     )
+    # People share the databases and the storage. An experiment id belongs to who used it first.
+    parser.add_argument(
+        "--owner", default=getpass.getuser(),
+        help="who runs this experiment; another owner cannot run the same id",
+    )
     args = parser.parse_args()
     data_dir = ROOT / "data"
     manifest_path = data_dir / "manifest.json"
@@ -88,12 +95,23 @@ def main() -> None:
         model_path = str(selected_path)
     mongo_url = os.getenv("MONGO_URL", "mongodb://localhost:27018")
     with MongoClient(mongo_url) as mongo:
-        mongo["experiments"]["experiments"].update_one(
-            {"_id": args.experiment_id},
-            {"$set": {"image_ids": manifest["image_ids"], "status": "PENDING", "created_at": datetime.now(timezone.utc)},
-             "$unset": {"completed_at": "", "result_count": ""}},
-            upsert=True,
-        )
+        try:
+            mongo["experiments"]["experiments"].update_one(
+                # Matches only an experiment of this owner, or one that has no owner yet.
+                {"_id": args.experiment_id, "owner": {"$in": [args.owner, None]}},
+                {"$set": {
+                    "image_ids": manifest["image_ids"], "status": "PENDING",
+                    "created_at": datetime.now(timezone.utc), "owner": args.owner,
+                 },
+                 "$unset": {"completed_at": "", "result_count": ""}},
+                upsert=True,
+            )
+        except DuplicateKeyError:
+            # The id exists and belongs to somebody else: the database refused to create it
+            # again. This is one operation, so two people at the same moment cannot both win.
+            sys.exit(
+                f"experiment {args.experiment_id} belongs to another owner: choose another id"
+            )
     work_dir = data_dir / "work" / args.experiment_id
     # Hashed once, and only for a resume: it is compared with the digest in each saved output.
     model_sha256: str = file_sha256(ROOT / model_path) if args.resume else ""

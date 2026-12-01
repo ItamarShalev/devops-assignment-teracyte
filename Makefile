@@ -8,6 +8,10 @@ TRAIN_IMAGE   ?= teracyte-train
 TOOLS_IMAGE   ?= teracyte-tools
 # The experiment that "analysis" writes and "smoke" reads.
 EXPERIMENT ?= demo-local
+# Who runs an experiment: the login name, so nobody types it. People share the databases,
+# and an experiment id belongs to who used it first. Exported for the name check.
+OWNER ?= $(shell id -un)
+export OWNER
 # The host port of the API. Compose reads the same variable, so it is exported.
 API_PORT ?= 8000
 export API_PORT
@@ -36,7 +40,7 @@ WRONG_SHA256 := 0000000000000000000000000000000000000000000000000000000000000000
 # that uses one of these names.
 .PHONY: check-names
 check-names:
-	@for value in "$$VERSION" "$$RUN" "$$MODEL" "$$EXPERIMENT" "$$WANTED"; do \
+	@for value in "$$VERSION" "$$RUN" "$$MODEL" "$$EXPERIMENT" "$$WANTED" "$$OWNER"; do \
 		case "$$value" in \
 			*[!A-Za-z0-9._-]*|[!A-Za-z0-9]*) \
 				echo "invalid name: use only letters, digits, dot, dash and underscore"; \
@@ -131,11 +135,13 @@ fixtures: build-dev ## Generate the five test images and the mock model, inside 
 
 #? EXPERIMENT=<id>    name of the run (default: demo-local)
 #? MODEL=<version>    a published version or "production" (default: Dev's fixture)
+#? OWNER=<name>       default: your login name; an id of another owner is refused
 #? ARGS="<flags>"     more flags for scripts.run_local, such as --resume
 #? e.g. make analysis EXPERIMENT=run-7 MODEL=production
 #? e.g. make analysis EXPERIMENT=run-7 ARGS="--resume"
 analysis: check-names build-dev ## Run the analysis once
-	$(IN_ANALYSIS) python -m scripts.run_local --experiment-id $(EXPERIMENT) $(MODEL_FLAG) $(ARGS)
+	$(IN_ANALYSIS) python -m scripts.run_local --experiment-id $(EXPERIMENT) --owner $(OWNER) \
+		$(MODEL_FLAG) $(ARGS)
 
 #? EXPERIMENT=<id>    the run to read (default: demo-local)
 #? API_PORT=<port>    host port of the API (default: 8000)
