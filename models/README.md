@@ -17,10 +17,13 @@ so the two folders can never disagree about a version.
 
 ```bash
 make train RUN=exp-1                  # a run
-make publish VERSION=v1 RUN=exp-1     # a candidate, only if it passes the checks
-make promote VERSION=v1               # a release, and the one production uses
+make publish VERSION=v3 RUN=exp-1     # a candidate, only if it passes the checks
+make promote VERSION=v3               # a release, and the one production uses
 make verify MODEL=production          # run the analysis with it and check the digest
 ```
+
+The version name must be new. `v1` and `v2` are releases already, and a version never
+changes, so `make publish VERSION=v1` is refused.
 
 `make promote` only changes two files here: the pointer, and the place of the version file.
 A person then commits them and opens a pull request. That review is the approval.

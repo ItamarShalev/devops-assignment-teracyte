@@ -37,7 +37,7 @@ jobs:
       github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    # A running plan is not cancelled, because it holds the lock on the state.
+    # A newer push waits for the plan that is running. A plan is short and takes no lock.
     concurrency:
       group: ci-infra-plan-${{ github.ref }}
       cancel-in-progress: false
