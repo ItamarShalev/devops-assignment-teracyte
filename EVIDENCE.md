@@ -1826,7 +1826,8 @@ are in the decisions file.
 
 ## Final checks from a fresh clone
 
-Date: 2026-12-01. Machine: WSL 2. A fresh clone of this repository at commit `a01f45c`, in a
+Date: 2026-12-01. Machine: WSL 2. A fresh clone of this repository at commit `b1f4a51` of its
+branch, before the merge (a rebase merge gives the same change another hash on `main`), in a
 new folder, so a new Compose project with empty volumes. The services of the working folder
 were stopped first, because both use the same ports. Each command was run once, in this
 order, and `exit code` is printed after it. Long outputs show their last lines.
@@ -1839,11 +1840,11 @@ make up; echo "exit code: $?"
 
 ```text
 [...]
- Container teracyte-final-postgres-1 Healthy
- Container teracyte-final-mongo-1 Healthy
- Container teracyte-final-redis-1 Healthy
- Container teracyte-final-api-1 Healthy
- Container teracyte-final-worker-1 Healthy
+ Container devops-assignment-teracyte-clean-postgres-1 Healthy
+ Container devops-assignment-teracyte-clean-mongo-1 Healthy
+ Container devops-assignment-teracyte-clean-redis-1 Healthy
+ Container devops-assignment-teracyte-clean-api-1 Healthy
+ Container devops-assignment-teracyte-clean-worker-1 Healthy
 exit code: 0
 ```
 
@@ -1875,9 +1876,9 @@ make smoke; echo "exit code: $?"
 [...]
 docker compose exec -T worker test -s data/objects/reports/demo-local.json
 docker compose logs --tail 3 worker
-worker-1  | [2026-12-01 05:51:31,511: INFO/MainProcess] celery@481d482d349c ready.
-worker-1  | [2026-12-01 05:52:10,874: INFO/MainProcess] Task exports.write_report[ad173db1-f1f4-4248-97a5-4c0dcdc4c44e] received
-worker-1  | [2026-12-01 05:52:10,947: INFO/ForkPoolWorker-1] Task exports.write_report[ad173db1-f1f4-4248-97a5-4c0dcdc4c44e] succeeded in 0.06919885399838677s: 'data/objects/reports/demo-local.json'
+worker-1  | [2026-12-01 06:13:52,073: INFO/MainProcess] celery@2c23c8af132b ready.
+worker-1  | [2026-12-01 06:14:18,725: INFO/MainProcess] Task exports.write_report[9d3f96c4-c934-41e7-8aa8-70565c7ee4df] received
+worker-1  | [2026-12-01 06:14:18,756: INFO/ForkPoolWorker-1] Task exports.write_report[9d3f96c4-c934-41e7-8aa8-70565c7ee4df] succeeded in 0.029882543996791355s: 'data/objects/reports/demo-local.json'
 exit code: 0
 ```
 
@@ -1887,9 +1888,9 @@ make verify; echo "exit code: $?"
 
 ```text
 [...]
-{"experiment_id": "verify-20261201-055215-efa0", "written": 5}
-{"experiment_id": "verify-20261201-055215-efa0", "image_count": 5, "status": "COMPLETED"}
-PASS  analysis time: 20.5 s, the limit is 180 s
+{"experiment_id": "verify-20261201-061421-d871", "written": 5}
+{"experiment_id": "verify-20261201-061421-d871", "image_count": 5, "status": "COMPLETED"}
+PASS  analysis time: 12.3 s, the limit is 180 s
 PASS  PostgreSQL rows: found ['image-001', 'image-002', 'image-003', 'image-004', 'image-005']
 PASS  model digest: expected 70b292c8f995c6aa958263c61bbfd4a96a3334466f78b158f7f5015035cbf95f, found ['70b292c8f995c6aa958263c61bbfd4a96a3334466f78b158f7f5015035cbf95f']
 PASS  metric values: foreground_fraction in 0..1, mean_intensity in 0..255
@@ -1936,7 +1937,7 @@ make test; echo "exit code: $?"
 [...]
 	tests/test_starter.py tests/test_aggregation.py tests/test_resume.py
 ..........                                                               [100%]
-10 passed in 0.50s
+10 passed in 0.72s
 docker build --target train --tag teracyte-train .
 [...]
 docker run --rm teracyte-train python -m pytest -q -p no:cacheprovider tests/test_model_lifecycle.py
@@ -1962,7 +1963,7 @@ make tf-lint; echo "exit code: $?"
 
 ```text
 [...]
-docker run --rm --volume "/tmp/claude-1000/-home-tester-workspace-cellflow-mini/3b6af450-9d3b-49e2-89c1-18902fb4c091/scratchpad/teracyte-final/infra":/data:ro teracyte-tflint
+docker run --rm --volume "/home/tester/workspace/devops-assignment-teracyte-clean/infra":/data:ro teracyte-tflint
 exit code: 0
 ```
 
