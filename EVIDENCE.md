@@ -1710,8 +1710,8 @@ Prove that an interrupted analysis can be retried safely: success
 
 The run: https://github.com/ItamarShalev/devops-assignment-teracyte/actions/runs/46580371463
 
-The rule that decides whether an output may be kept has its own unit tests, seven of them,
-in `tests/test_resume.py`. They run with Dev's tests:
+The rule that decides whether an output may be kept, and the check that one experiment has
+one model, have their own unit tests in `tests/test_resume.py`. They run with Dev's tests:
 
 ```bash
 make test-dev
@@ -1721,8 +1721,8 @@ make test-dev
 [...]
 docker run --rm teracyte-runtime python -m pytest -q -p no:cacheprovider \
 	tests/test_starter.py tests/test_aggregation.py tests/test_resume.py
-..........                                                               [100%]
-10 passed in 1.23s
+............                                                             [100%]
+12 passed in 0.70s
 ```
 
 The verifier after this change is in the final checks, at the end of this file.

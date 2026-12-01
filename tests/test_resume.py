@@ -3,7 +3,7 @@
 import json
 from pathlib import Path
 
-from scripts.run_local import output_is_valid
+from scripts.run_local import models_in_outputs, output_is_valid
 
 MODEL: str = "a" * 64
 IMAGE: str = "b" * 64
@@ -61,3 +61,17 @@ def test_json_that_is_not_a_record_is_not_valid(tmp_path: Path) -> None:
     inference, inputs = saved_output(tmp_path)
     inputs.write_text("[]")
     assert not output_is_valid(inference, inputs, "exp-1", "image-001", IMAGE, MODEL)
+
+
+def test_outputs_of_one_model_name_one_digest(tmp_path: Path) -> None:
+    for image_id in ("image-001", "image-002"):
+        (tmp_path / image_id).mkdir()
+        (tmp_path / image_id / "inference.json").write_text(json.dumps({"model_sha256": MODEL}))
+    assert models_in_outputs(tmp_path, ["image-001", "image-002"]) == {MODEL}
+
+
+def test_outputs_of_two_models_name_two_digests(tmp_path: Path) -> None:
+    for image_id, digest in (("image-001", MODEL), ("image-002", OTHER)):
+        (tmp_path / image_id).mkdir()
+        (tmp_path / image_id / "inference.json").write_text(json.dumps({"model_sha256": digest}))
+    assert models_in_outputs(tmp_path, ["image-001", "image-002"]) == {MODEL, OTHER}
