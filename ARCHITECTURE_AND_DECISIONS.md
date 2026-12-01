@@ -881,8 +881,9 @@ the name it already uses.
   two ids never touch each other's data, in the same databases and the same storage.
 - **The hole was two people with the same id:** the second run replaced the first, silently.
 - **Decision:** the runner writes an `owner` on the experiment when it registers it, and the
-  registration fails when the id exists with another owner. The run stops before it writes a
-  file or a row.
+  registration fails when the id exists with another owner. The run stops before it writes
+  any output of the experiment or any row. Only the shared test fixtures can be created
+  before that, when they are missing.
 - **It is one operation in the database,** so two people at the same moment cannot both win.
   The same owner can run the id again, which a retry needs.
 - **No configuration:** the owner is the login name, and the Makefile passes it. Nobody types
