@@ -19,9 +19,9 @@ permissions:
   id-token: write
 
 # Identifiers, not credentials. They are secrets only so that the logs hide them.
+# Each job names its own identity: the plan may only read, the apply may change.
 env:
   ARM_USE_OIDC: "true"
-  ARM_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
   ARM_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
   ARM_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
   TFSTATE_RESOURCE_GROUP: ${{ vars.TFSTATE_RESOURCE_GROUP }}
@@ -41,6 +41,10 @@ jobs:
     concurrency:
       group: ci-infra-plan-${{ github.ref }}
       cancel-in-progress: false
+    # This job runs code from a pull request, before anyone approved it. So it signs in
+    # as an identity that can only read: the subscription, and the state.
+    env:
+      ARM_CLIENT_ID: ${{ secrets.AZURE_PLAN_CLIENT_ID }}
     steps:
       # Pinned to a commit: a tag can be moved, a commit cannot.
       - name: Check out the code
@@ -70,13 +74,23 @@ jobs:
     concurrency:
       group: ci-infra-apply
       cancel-in-progress: false
-    # Only the protected main branch may use this environment.
+    # Only the protected main branch may use this environment, and Azure trusts the
+    # identity below only for a job of this environment.
     environment: production
+    env:
+      ARM_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
     steps:
       - name: Check out the code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      # A run of an older commit, such as a run that someone starts again, would put old
+      # settings back over newer ones. It stops here.
+      - name: Refuse a commit that is no longer the head of main
+        run: test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
+        env:
+          GH_TOKEN: ${{ github.token }}
 
       # GitHub hides only whole secret values, and Terraform shortens a long id in its
       # progress lines. So the start of the subscription id is hidden as well.
