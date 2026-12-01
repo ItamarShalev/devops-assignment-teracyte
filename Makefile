@@ -58,6 +58,9 @@ check-names:
 	@case "$$MAX_MSE" in \
 		*[!0-9.eE+-]*) echo "invalid MAX_MSE: use a number such as 0.001"; exit 1;; \
 	esac
+	@case "$$API_PORT" in \
+		*[!0-9]*) echo "invalid API_PORT: use a number such as 8000"; exit 1;; \
+	esac
 
 # ---- Help ----
 
@@ -135,7 +138,7 @@ lock-check: lock ## Fail if requirements.lock no longer matches the requirement 
 .PHONY: up down fixtures analysis smoke
 #? API_PORT=<port>    host port of the API (default: 8000)
 #? e.g. make up API_PORT=9000
-up: ## Start the databases, the API and the worker, and wait until all are healthy
+up: check-names ## Start the databases, the API and the worker, and wait until all are healthy
 	$(COMPOSE) up --detach --build --wait
 
 down: ## Stop everything. The data volume is kept
