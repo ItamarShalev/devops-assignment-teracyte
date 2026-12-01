@@ -55,7 +55,8 @@ must exist, and they are created once by a person, not by Terraform:
    every input. No credential ever goes into either file.
 4. Only for the workflow `ci-infra`: a user-assigned managed identity that trusts this
    repository (one federated credential for `pull_request`, one for the environment
-   `production`), with the roles "Contributor" on the subscription and "Storage Blob Data
+   `production`; the subject starts with the prefix that
+   `gh api repos/<owner>/<repo>/actions/oidc/customization/sub` prints), with the roles "Contributor" on the subscription and "Storage Blob Data
    Contributor" on the state account; the secrets `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` and
    `AZURE_SUBSCRIPTION_ID`; the variables `TFSTATE_RESOURCE_GROUP` and
    `TFSTATE_STORAGE_ACCOUNT`; and the environment `production`, limited to protected branches.

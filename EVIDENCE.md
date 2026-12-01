@@ -964,8 +964,8 @@ that trains.
 ## Stage 5: storage with Terraform
 
 Date: 2026-12-01. Machine: WSL 2. Terraform 1.17.2, provider `hashicorp/azurerm` 5.15.0.
-Part A is what the task asks for. Part B is the optional real deployment, in an Azure
-subscription that I own. In every output the subscription id is replaced with `<subscription-id>`.
+Part A is what the task asks for. Parts B and C are the optional real deployment, in an Azure
+subscription that I own: B from this machine, C through GitHub. In every output the subscription id is replaced with `<subscription-id>`.
 
 ### Part A: format, init and validate
 
@@ -1309,3 +1309,95 @@ false
 ```
 
 The resource group is gone and the state lists no resource.
+
+### Part C: the plan of a pull request, in GitHub (optional)
+
+Pull request 21 changes `infra/`, so the workflow `ci-infra` planned it. The job signs in with
+OIDC and reads the same state blob as part B.
+
+**The first runs failed, and why.** Azure refused the token of the job:
+
+```bash
+gh run view 46570540373 --log-failed
+```
+
+```text
+[...]
+Initializing the backend...
+╷
+│ Error: Failed to get existing workspaces: listing blobs: executing request: authorizing request: clientCredentialsToken: received HTTP status 401 with response: {"error":"invalid_client","error_description":"AADSTS700213: No matching federated identity record found for presented assertion subject 'repo:ItamarShalev@31468201/devops-assignment-teracyte@1476807908:pull_request'. [...]
+╵
+make: *** [Makefile:288: tf-init] Error 1
+```
+
+GitHub names this repository in the token with the numeric ids of the owner and of the
+repository. The trust rule in Azure had the plain name. This prints what GitHub sends:
+
+```bash
+gh api repos/ItamarShalev/devops-assignment-teracyte/actions/oidc/customization/sub
+```
+
+```text
+{"use_default":true,"use_immutable_subject":true,"sub_claim_prefix":"repo:ItamarShalev@31468201/devops-assignment-teracyte@1476807908"}
+```
+
+After the two trust rules in Azure were changed to that prefix, the next run passed:
+
+```bash
+gh run view 46570898895 --json jobs --jq '.jobs[] | "\(.name): \(.conclusion)"'
+```
+
+```text
+plan: success
+apply: skipped
+```
+
+From the log of the job `plan`, [run 46570898895](https://github.com/ItamarShalev/devops-assignment-teracyte/actions/runs/46570898895):
+
+```text
+  ARM_CLIENT_ID: ***
+  ARM_TENANT_ID: ***
+  ARM_SUBSCRIPTION_ID: ***
+[...]
+Initializing the backend...
+
+Successfully configured the backend "azurerm"! Terraform will automatically
+use this backend unless the backend configuration changes.
+[...]
+  # azurerm_resource_group.storage will be created
+  # azurerm_storage_account.main will be created
+  # azurerm_storage_container.this["masks"] will be created
+  # azurerm_storage_container.this["models"] will be created
+  # azurerm_storage_container.this["raw-images"] will be created
+  # azurerm_storage_container.this["work"] will be created
+  # azurerm_storage_container_immutability_policy.models will be created
+  # azurerm_storage_management_policy.retention will be created
+[...]
+Plan: 8 to add, 0 to change, 0 to destroy.
+```
+
+The plan is the same as in part B, because the environment was destroyed there. GitHub shows
+the three identifiers as `***`. The job `apply` is skipped in a pull request.
+
+**The settings that the approval rests on.** They are settings of the repository, not code:
+
+```bash
+gh api repos/ItamarShalev/devops-assignment-teracyte --jq '{private, allow_merge_commit, allow_rebase_merge, allow_squash_merge}'
+gh api repos/ItamarShalev/devops-assignment-teracyte/collaborators --jq '[.[] | {login, push: .permissions.push}]'
+gh api repos/ItamarShalev/devops-assignment-teracyte/branches/main/protection --jq '{pull_request_required: (.required_pull_request_reviews != null), enforce_admins: .enforce_admins.enabled, force_pushes: .allow_force_pushes.enabled, deletions: .allow_deletions.enabled}'
+gh api repos/ItamarShalev/devops-assignment-teracyte/environments/production --jq '{name, protected_branches: .deployment_branch_policy.protected_branches}'
+gh secret list --json name --jq '[.[].name]'
+gh variable list --json name --jq '[.[].name]'
+```
+
+```text
+{"allow_merge_commit":false,"allow_rebase_merge":true,"allow_squash_merge":true,"private":true}
+[{"login":"ItamarShalev","push":true}]
+{"deletions":false,"enforce_admins":true,"force_pushes":false,"pull_request_required":true}
+{"name":"production","protected_branches":true}
+["AZURE_CLIENT_ID","AZURE_SUBSCRIPTION_ID","AZURE_TENANT_ID"]
+["TFSTATE_RESOURCE_GROUP","TFSTATE_STORAGE_ACCOUNT"]
+```
+
+The apply after a merge, and the cleanup after it, are not recorded here yet: they happen
+only when this pull request is merged.
