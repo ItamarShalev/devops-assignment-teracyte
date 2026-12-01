@@ -1,0 +1,79 @@
+# Deploys the storage with Terraform. A pull request shows the plan, and a merge to
+# main applies it. The job signs in to Azure with OIDC: GitHub stores no password or key.
+# Dependabot never starts a real Terraform run: its updates are only checked by the
+# jobs in ci-core-dev.yml, which have no cloud credentials.
+name: ci-infra
+
+on:
+  pull_request:
+    paths: &infra-paths
+      - "infra/**"
+      - ".github/workflows/ci-infra.yml"
+  push:
+    branches: [main]
+    paths: *infra-paths
+
+# One run at a time, never cancelled: a stopped apply can leave the state locked.
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  # Lets the job ask GitHub for the short-lived token that Azure trusts.
+  id-token: write
+
+# Identifiers, not credentials. They are secrets only so that the logs hide them.
+env:
+  ARM_USE_OIDC: "true"
+  ARM_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+  ARM_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+  ARM_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+  TFSTATE_RESOURCE_GROUP: ${{ vars.TFSTATE_RESOURCE_GROUP }}
+  TFSTATE_STORAGE_ACCOUNT: ${{ vars.TFSTATE_STORAGE_ACCOUNT }}
+
+jobs:
+  plan:
+    # GitHub gives Dependabot runs no secrets, so a plan could not sign in anyway.
+    if: github.event_name == 'pull_request' && github.actor != 'dependabot[bot]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      # Pinned to a commit: a tag can be moved, a commit cannot.
+      - name: Check out the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # GitHub hides only whole secret values, and Terraform shortens a long id in its
+      # progress lines. So the start of the subscription id is hidden as well.
+      - name: Hide the short form of the subscription id
+        run: echo "::add-mask::${ARM_SUBSCRIPTION_ID:0:23}"
+
+      - name: Show what a merge would change
+        run: make tf-plan
+
+  apply:
+    # After a merge the push comes from the person who merged, so the bot is recognised
+    # by the author of the commit. This holds because the repository allows only rebase
+    # and squash merges, which keep the author of the pull request.
+    if: >-
+      github.event_name == 'push' &&
+      github.event.head_commit.author.name != 'dependabot[bot]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    # Only the protected main branch may use this environment.
+    environment: production
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # GitHub hides only whole secret values, and Terraform shortens a long id in its
+      # progress lines. So the start of the subscription id is hidden as well.
+      - name: Hide the short form of the subscription id
+        run: echo "::add-mask::${ARM_SUBSCRIPTION_ID:0:23}"
+
+      - name: Apply the configuration
+        run: make tf-apply
