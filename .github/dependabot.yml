@@ -16,3 +16,15 @@ updates:
     directory: /
     schedule:
       interval: weekly
+
+  # The Terraform image in infra/Dockerfile
+  - package-ecosystem: docker
+    directory: /infra
+    schedule:
+      interval: weekly
+
+  # The Azure provider of the Terraform code in infra/
+  - package-ecosystem: terraform
+    directory: /infra
+    schedule:
+      interval: weekly

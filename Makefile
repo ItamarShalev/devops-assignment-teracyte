@@ -234,3 +234,32 @@ download: check-names build-ml ## Get VERSION, or VERSION=production, into the m
 	folder=$$(realpath "$${FROM:-$(FETCHED)}"); \
 	$(COMPOSE) run --rm --volume "$$folder":/download:ro train \
 		python -m scripts.handoff install --version $(WANTED) --source /download $(LIMIT_FLAG)
+
+# ---- Terraform: the storage ----
+
+TERRAFORM_IMAGE ?= teracyte-terraform
+TFLINT_IMAGE    ?= teracyte-tflint
+# Runs Terraform in infra/ as the current user, so the files it writes are not owned by root.
+TERRAFORM := docker run --rm --user $$(id -u):$$(id -g) --env HOME=/tmp \
+	--volume "$(CURDIR)/infra":/infra --workdir /infra $(TERRAFORM_IMAGE)
+
+.PHONY: build-terraform build-tflint tf-lock tf-check tf-lint
+# "-" builds from the file alone. The folder, with the downloaded providers, is not sent.
+build-terraform: ## Build the Terraform image: the version pinned in infra/Dockerfile
+	docker build --target terraform --tag $(TERRAFORM_IMAGE) - < infra/Dockerfile
+
+build-tflint: ## Build the TFLint image: the version pinned in infra/Dockerfile
+	docker build --target tflint --tag $(TFLINT_IMAGE) - < infra/Dockerfile
+
+tf-lock: build-terraform ## Write infra/.terraform.lock.hcl: the exact provider version
+	$(TERRAFORM) init -backend=false -input=false -upgrade
+
+tf-check: build-terraform ## Check the Terraform code: format, providers, syntax. No cloud access
+	$(TERRAFORM) fmt -check -recursive
+	# The lock file is only read: a provider that it does not name fails the check.
+	$(TERRAFORM) init -backend=false -input=false -lockfile=readonly
+	$(TERRAFORM) validate
+
+tf-lint: build-tflint ## Lint the Terraform code: unused names, missing descriptions
+	# The folder is mounted read-only: the linter only reads the files.
+	docker run --rm --volume "$(CURDIR)/infra":/data:ro $(TFLINT_IMAGE)

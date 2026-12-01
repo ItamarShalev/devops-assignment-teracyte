@@ -1,5 +1,5 @@
-# Dev's delivery path: the API, the worker and the analysis steps.
-# The checks of the Terraform storage configuration are added in the storage stage.
+# Dev's delivery path: the API, the worker and the analysis steps, and the checks of the
+# Terraform storage configuration. This workflow has no cloud credentials.
 # The build, test and run steps are make targets, the same ones a developer runs.
 name: ci-core-dev
 
@@ -16,13 +16,15 @@ on:
       # A new candidate does not start this workflow, so it never rebuilds the API.
       - "models/releases/**"
       - "models/production.env"
+      # The Terraform code of the storage.
+      - "infra/**"
       - "Dockerfile"
       - "compose.yaml"
       - ".dockerignore"
       - "Makefile"
       - ".github/workflows/ci-core-dev.yml"
   push:
-    branches: [main]
+    branches: [main, "experiment/**"]
     paths: *dev-paths
 
 # In a pull request a new push cancels the run still going for the previous one.
@@ -99,3 +101,20 @@ jobs:
         with:
           name: compose-logs
           path: compose-logs.txt
+
+  terraform:
+    # Checks the storage configuration. There are no cloud credentials here,
+    # so nothing in this job can reach Azure.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check format, providers and syntax
+        run: make tf-check
+
+      - name: Lint
+        run: make tf-lint
