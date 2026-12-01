@@ -197,14 +197,17 @@ terraform apply
   apply can show a wrong picture; the next run corrects it.
 - **The apply job** runs only for the commit that is the head of `main` at that moment. A run of
   an older commit, such as a run that somebody starts again, stops before it changes anything.
-- **Two merges in a row:** applies wait in their own queue and a running one is never
-  cancelled, because it holds the lock on the state. If two wait, GitHub keeps the newer, and
-  it applies both changes.
+- **Two merges in a row:** a running apply is never cancelled, because it holds the lock on
+  the state. Only one apply can wait behind it, and GitHub does not promise which one it
+  keeps. If it keeps the older one, that run stops at the check above, and nothing is
+  applied. Then start the newest run of `ci-infra` again from the Actions tab: its commit is
+  the head of `main`, so it applies everything.
 - **Dependabot:** GitHub gives its pull requests no secrets, so a plan cannot sign in, and the
   job is skipped. After a merge the push comes from the person who merged, so the apply job
-  looks at the author of the commit. That works because the repository allows only rebase and
-  squash merges, which keep the author. A commit that a person adds to the bot's pull request
-  and squashes is skipped in the same way.
+  looks at the author of the last commit of the push. The repository allows only rebase and
+  squash merges, which keep the author, so a pull request of the bot alone is skipped. When a
+  person adds the last commit and the pull request is merged with a rebase, that person is the
+  author and the apply runs. With a squash the author is the bot, and it is skipped.
 - **A pull request from a fork** gets no secrets either, and its plan is skipped.
 - **Known limit:** the workflow starts on changes in `infra/` and in its own file. A change to
   the `tf-plan` or `tf-apply` target in the Makefile is first used by the next such change.
