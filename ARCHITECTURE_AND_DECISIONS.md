@@ -280,7 +280,7 @@ the model is plain JSON, and the code talks to a folder and not to a service.
   | Model-only publication | `models/candidates/**` | - | runs |
   | Promotion | `models/releases/**`, `models/production.env` | runs | runs |
   | Shared | `Dockerfile`, `.dockerignore`, `compose.yaml`, `Makefile`, `requirements.lock`, `scripts/handoff.py` | runs | runs |
-  | Terraform storage (next stage, not built yet) | `infra/**` | will run | - |
+  | Terraform storage | `infra/**` | runs | - |
 
   This table is read from the `paths` lists of the two workflow files. Each workflow also
   runs when its own file changes, and `requirements-local.txt` starts only `ci-core-dev`.
@@ -463,7 +463,8 @@ The diagram in Stage 3 shows the path of a model; this table shows where each pa
   gone.
 - **Why candidates are not locked:** the digest of each is in Git and the gate checks it
   before a promotion, so the worst case is a retrain, never a wrong model in production.
-- The containers and their rules will be defined in the storage stage, which is not built yet.
+- The containers and the lock are built in stage 5. The expiry of runs and candidates and the
+  read-only access are still design; the table in stage 5 says which is which.
 
 ### Calculation 1: the storage policy
 
@@ -587,3 +588,178 @@ Stage 3 lists what changes for the model handoff. This is the outline for the wh
 - Spot interruptions and times with no Spot capacity; quotas for GPU sizes.
 - The storage is locally redundant, in one datacenter: a failure there stops the analysis
   until it returns.
+
+## Stage 5: storage with Terraform
+
+The storage part of the stage 4 design, as code in `infra/`. The task asks for the code and for
+three checks. The real deployment and the workflow that deploys are optional extras, and each is
+marked as one. The diagram is the table "Where everything runs" in stage 4.
+
+### One account, four private containers
+
+- **Decision:** one storage account with the containers `raw-images`, `masks`, `work` and
+  `models`. Public access is off for the whole account, and shared keys are off, so every
+  request needs an identity.
+- **Why:** this is the design of stage 4, a working area and a locked area, next to the two
+  kinds of images. One account means one place for access rules and one bill line.
+- **Alternatives:** one container with prefixes; a second account for the models.
+- **Trade-off:** blob versioning and blob soft delete are settings of the whole account. With
+  half a million images a day they would keep every deleted image longer and cost more, so both
+  are off. The models are protected by the lock on their own container instead.
+- A deleted container can be restored for 7 days. A single deleted file cannot.
+
+### The retention rules
+
+| Data | Rule | In the worksheet |
+|---|---|---|
+| Raw images | cool after 7 days, deleted after 30, counted from creation | hot 7 days, cool through day 30 |
+| Masks | deleted after 30 days, never cooled | hot 30 days |
+| Models, working area | no rule matches them | models are kept out of image expiration |
+
+- **Why from creation:** an image is written once. Counting from the last change would give the
+  same result, and counting from the last read needs access tracking, which adds billed
+  operations.
+- **Provider difference 1, minimum time in cool:** Azure bills at least 30 days for a file that
+  moved to cool. A raw image spends 23 days there, so 7 more days are billed at deletion. At the
+  worksheet's rates the alternative policy costs 2,441.41 a month on Azure, not 2,099.61, and
+  saves 781.25 against the baseline, not 1,123.05. The calculation is in stage 4.
+- **Provider difference 2, timing:** the rules run about once a day, and a new or changed rule
+  can take up to 24 hours to start. "Day 7" and "day 30" are therefore approximate, and a file
+  can stay a day longer.
+- The days are variables, with a check that the delete day is after the cool day.
+
+### The lock on the models
+
+- **Decision:** a time-based retention policy of 180 days on the `models` container. During
+  that time a file can be added and read, not changed or deleted.
+- The policy is **not locked for good**. A locked policy can never be shortened or removed, so
+  locking is a deliberate change, made once through a pull request, when the company is sure.
+- **Alternative:** no lock, and trust the access rules alone.
+- **Trade-off:** while the policy is unlocked, a person with the right role can remove it.
+
+### No `prevent_destroy`
+
+- **Decision:** the account has no `lifecycle { prevent_destroy = true }`. The file says so in
+  a comment.
+- **Why:** the task asks for a documented cleanup command. With this setting the cleanup would
+  need a code change first.
+- **In production** the setting is added, together with a delete lock on the resource group.
+
+### Versions
+
+- `required_version` and the provider constraint are in `infra/terraform.tf`. The exact provider
+  build is in the committed `.terraform.lock.hcl`, and the checks read it without changing it.
+- The exact Terraform version is the image pinned in `infra/Dockerfile`, by tag and digest, so
+  Dependabot proposes its updates like for the other images.
+- **Alternative:** Terraform installed on every machine and on the runner by a setup action.
+- **Trade-off:** one more small Dockerfile. It is a separate file so that a version bump starts
+  only Dev's workflow.
+
+### Where the checks run
+
+- `make tf-check` runs format, init without a backend, and validate. `make tf-lint` runs TFLint.
+  Both run in the job `terraform` of `ci-core-dev.yml`, as the task says: in the Dev workflow.
+- That job has **no cloud credentials**, and nothing in it can reach Azure.
+- **Alternative for the linter:** leave it out, because `validate` already finds broken code.
+  It stays because it finds what `validate` does not, an unused variable or a missing
+  description, and it took 2 seconds in CI.
+
+### Credentials
+
+- **No key or password exists anywhere.** The account refuses shared keys, and Terraform itself
+  signs in with an identity (`storage_use_azuread`).
+- **A person** signs in with the Azure CLI. **The CI job** signs in with OIDC: GitHub gives the
+  job a short-lived token, and Azure trusts it only for this repository, and only for a pull
+  request or for the `production` environment.
+- GitHub stores three identifiers of the Azure side: client, tenant and subscription. They are
+  **not credentials**, nobody can sign in with them. They are stored as secrets for one reason:
+  GitHub then hides them in every log line.
+- **Trade-off:** the hiding works on full values only. Terraform shortens a long resource id in
+  its "still working" lines, so the workflow also hides the first part of the subscription id.
+
+### Shared state and locking
+
+- **Decision:** the state is one blob in a separate storage account, reached with an identity
+  and not with a key. Terraform locks the blob while a run changes it, so two runs cannot write
+  at once. `infra/backend.tf` holds the container and the file name; the account name is given
+  at `init`, because it is different in every environment.
+- **Why:** a person and the CI job must see the same state, or one would create again what
+  the other already created.
+- **For production, not built:** blob versioning on the state account so an old state can be
+  restored, a delete lock on it, and network rules that let only the runner and the team in.
+- The state account was created once, by hand, with the commands in the README. Terraform
+  cannot create the place that holds its own state.
+
+### The deployment workflow (optional extra)
+
+- **Decision:** a separate workflow, `ci-infra.yml`. A pull request that changes `infra/` shows
+  the plan. A merge to `main` applies it.
+- **The approval is the merge.** Only the owner can merge into `main`, and the plan is in the
+  pull request before it. The apply job plans again and then applies; no plan file is passed
+  between runs.
+- **Alternatives:** apply by a manual button; a required reviewer on the `production`
+  environment. The second is the right gate, and GitHub does not offer it for a private
+  repository on this plan.
+- **Dependabot never starts a real run.** GitHub gives its pull requests no secrets, so a plan
+  cannot sign in, and the job is skipped. After a merge the push comes from the person who
+  merged, so the apply job looks at the author of the commit. That is reliable because the
+  repository allows only rebase and squash merges, which keep the author.
+- **Trade-off:** a version bump from the bot is checked by format, validate and lint, and meets
+  Azure only at the next change made by a person.
+- One run at a time, and a run is never cancelled: a stopped apply can leave the state locked.
+
+### Charges, and what gets deleted
+
+- **Creating the resources costs almost nothing.** The account, the containers, the rules and
+  the lock have no fee of their own; creating them is a few billed operations. Money starts
+  with data: storage per GB per month, operations, and the 30-day minimum in cool described
+  above.
+- At the worksheet's volumes and rates the storage policy costs 2,441.41 a month on Azure
+  (stage 4). The real list prices are in [docs/cloud-prices.md](docs/cloud-prices.md).
+- **What the rules delete:** every raw image and every mask older than 30 days, for good. There
+  is no soft delete for a single file, so a wrong rule cannot be undone.
+- **What cleanup deletes:** `terraform destroy` removes the account with everything in it,
+  images and working files included. One thing stops it on purpose: a file in `models` that is
+  still inside its 180 days.
+
+### External dependencies
+
+- An Azure subscription, and a role that may create a resource group and a storage account.
+- A storage account name that is free in all of Azure.
+- For the optional deployment: the state account, the identity that GitHub signs in as with its
+  two trust rules, three secrets and two variables in the repository, and the `production`
+  environment.
+- Internet access to the Terraform registry, to download the provider.
+
+### How Azure resources keep the interfaces portable
+
+- The application never names an Azure resource. It reads and writes files under a folder, and
+  the platform mounts the storage there. Models are found by a version and checked by a digest.
+- The Azure-only parts are in `infra/` alone: the account, the rule syntax and the lock.
+- **On another provider** the same four areas, the same two rules and the same lock are written
+  again with that provider's resources. The outputs keep their meaning: where each area is.
+
+### Built, and design only
+
+| Part | State |
+|---|---|
+| Account, four containers, public access and shared keys off | built, applied and read back from Azure |
+| Retention rules for raw images and masks | built and applied; no file was old enough to see a rule act |
+| Lock on `models` | built and applied, unlocked |
+| Shared state with locking | built and used; the evidence shows who used it |
+| Expiry of old runs and unpromoted candidates in `work` | design only |
+| Roles: who may write to `models`, read-only for Dev and the analysis | design only |
+| Network rules: service endpoint, deny by default | design only |
+| `prevent_destroy`, delete locks, required reviewer | design only, for production |
+
+### An issue I met and how I checked the fix
+
+- **What happened:** after the first real deployment from the laptop, `make tf-check` failed
+  with "unable to build authorizer for Storage API ... az: executable file not found".
+- **Why:** the deployment saved the connection to the real state in `infra/.terraform`. From
+  then on even `init -backend=false` tried to sign in, and the Terraform image has no Azure CLI.
+- **Why CI did not show it:** a runner always starts with an empty folder.
+- **The fix:** the checks keep their working files in their own folder (`TF_DATA_DIR`), so they
+  never see the saved connection.
+- **How I checked:** the same command on the same folder, still connected to the real state,
+  passed. The failing output and the passing one are from the same hour.

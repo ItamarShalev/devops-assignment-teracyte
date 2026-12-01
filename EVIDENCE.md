@@ -960,3 +960,313 @@ Pull requests 15 and 16 were routing demonstrations. Each changed one comment li
 a merge, so no code of Dev changed. The runs of pull request 11 are the ones on `main` after its merge.
 A pull request that changes only the training code was not opened; the row for training shows the job
 that trains.
+
+## Stage 5: storage with Terraform
+
+Date: 2026-12-01. Machine: WSL 2. Terraform 1.17.2, provider `hashicorp/azurerm` 5.15.0.
+Part A is what the task asks for. Parts B and C are the optional real deployment, in an Azure
+subscription that I own. In every output the subscription id is replaced with `<subscription-id>`.
+
+### Part A: format, init and validate
+
+The task names three commands, run from `infra/`:
+
+```bash
+terraform fmt -check -recursive
+terraform init -backend=false
+terraform validate
+```
+
+`make tf-check` runs exactly these three, in the Terraform image that `infra/Dockerfile` pins,
+so a clean machine needs only Docker. It adds two flags to `init`: no questions, and the lock
+file is only read.
+
+```bash
+make tf-check
+```
+
+```text
+docker build --target terraform --tag teracyte-terraform - < infra/Dockerfile
+[...]
+docker run --rm --user $(id -u):$(id -g) --env HOME=/tmp --env TF_DATA_DIR=.terraform/check --volume "/home/tester/workspace/devops-assignment-teracyte/infra":/infra --workdir /infra teracyte-terraform fmt -check -recursive
+# The lock file is only read: a provider that it does not name fails the check.
+docker run --rm --user $(id -u):$(id -g) --env HOME=/tmp --env TF_DATA_DIR=.terraform/check --volume "/home/tester/workspace/devops-assignment-teracyte/infra":/infra --workdir /infra teracyte-terraform init -backend=false -input=false -lockfile=readonly
+Initializing provider plugins...
+- Reusing version 5.15.0 of hashicorp/azurerm from the dependency lock file
+- Installing hashicorp/azurerm v5.15.0...
+- Installed hashicorp/azurerm v5.15.0 (signed by HashiCorp)
+
+Terraform has been successfully initialized!
+[...]
+docker run --rm --user $(id -u):$(id -g) --env HOME=/tmp --env TF_DATA_DIR=.terraform/check --volume "/home/tester/workspace/devops-assignment-teracyte/infra":/infra --workdir /infra teracyte-terraform validate
+Success! The configuration is valid.
+```
+
+`fmt -check` prints nothing when every file is formatted. No check was blocked by the network:
+the provider was downloaded from the Terraform registry.
+
+The linter is an extra check. It also prints nothing when it finds nothing:
+
+```bash
+make tf-lint; echo "exit code: $?"
+```
+
+```text
+docker build --target tflint --tag teracyte-tflint - < infra/Dockerfile
+[...]
+# The folder is mounted read-only: the linter only reads the files.
+docker run --rm --volume "/home/tester/workspace/devops-assignment-teracyte/infra":/data:ro teracyte-tflint
+exit code: 0
+```
+
+What Git tracks and what it ignores in `infra/`:
+
+```bash
+git status --short --ignored infra
+```
+
+```text
+?? infra/
+!! infra/.terraform/
+```
+
+The lock file `infra/.terraform.lock.hcl` is committed. The downloaded provider and the local
+copy of the backend settings are in `infra/.terraform/`, which Git ignores. The state is not on
+this machine at all in parts B and C.
+
+### Example inputs
+
+`infra/terraform.tfvars.example`, with no credentials in it:
+
+```hcl
+storage_account_name = "cellanalysis001"
+
+location = "swedencentral"
+
+raw_cool_after_days    = 7
+raw_delete_after_days  = 30
+mask_delete_after_days = 30
+model_lock_days        = 180
+```
+
+### Which resource and which rule serve which data
+
+| Data | Container (`azurerm_storage_container.this`) | Lifecycle rule (`azurerm_storage_management_policy.retention`) | Other protection |
+|---|---|---|---|
+| Raw images | `raw-images` | `raw-images-cool-then-delete`: cool after 7 days, deleted after 30 | - |
+| Masks | `masks` | `masks-delete`: deleted after 30 days, never cooled | - |
+| Model artifacts of production | `models` | none | `azurerm_storage_container_immutability_policy.models`: 180 days, not locked for good |
+| Runs, candidates, datasets in use | `work` | none | - |
+
+All four are private containers of one account, `azurerm_storage_account.main`, where public
+access and shared keys are turned off. The diagram of where the storage sits is the table
+"Where everything runs" in [ARCHITECTURE_AND_DECISIONS.md](ARCHITECTURE_AND_DECISIONS.md).
+
+### Part B: a real deployment and cleanup from this machine (optional)
+
+**Charges, read before the run.** Azure retail prices API, region Sweden Central, read on
+2026-12-01: hot locally redundant storage 0.0184 USD per GB per month, write operations 0.05 USD
+per 10,000, other operations 0.004 USD per 10,000. The run stored no data and lived for about ten
+minutes, so the expected charge is below one cent (my estimate from these prices, not a bill).
+
+The sign-in is the Azure CLI session of my own user. The subscription id is read from that
+session and is not written to any file:
+
+```bash
+export ARM_SUBSCRIPTION_ID=$(az account show --query id --output tsv)
+terraform init -input=false -lockfile=readonly -backend-config=resource_group_name=rg-terraform-state -backend-config=storage_account_name=tfstate7c3dba01
+```
+
+```text
+[...]
+- Reusing version 5.15.0 of hashicorp/azurerm from the dependency lock file
+- Using previously-installed hashicorp/azurerm v5.15.0
+
+Terraform has been successfully initialized!
+```
+
+```bash
+terraform plan -input=false -no-color -lock-timeout=5m
+```
+
+```text
+Acquiring state lock. This may take a few moments...
+[...]
+  # azurerm_resource_group.storage will be created
+  # azurerm_storage_account.main will be created
+  # azurerm_storage_container.this["masks"] will be created
+  # azurerm_storage_container.this["models"] will be created
+  # azurerm_storage_container.this["raw-images"] will be created
+  # azurerm_storage_container.this["work"] will be created
+  # azurerm_storage_container_immutability_policy.models will be created
+  # azurerm_storage_management_policy.retention will be created
+[...]
+Plan: 8 to add, 0 to change, 0 to destroy.
+[...]
+Releasing state lock. This may take a few moments...
+```
+
+Only the eight header lines of the plan are kept here; the attributes under each are cut.
+
+```bash
+terraform apply -input=false -auto-approve -no-color -lock-timeout=5m
+```
+
+```text
+[...]
+azurerm_resource_group.storage: Creation complete after 2m4s [id=/subscriptions/<subscription-id>/resourceGroups/rg-cellanalysis7c3dba01]
+azurerm_storage_account.main: Creating...
+[...]
+azurerm_storage_container_immutability_policy.models: Creation complete after 3s [id=/subscriptions/<subscription-id>/resourceGroups/rg-cellanalysis7c3dba01/providers/Microsoft.Storage/storageAccounts/cellanalysis7c3dba01/blobServices/default/containers/models/immutabilityPolicies/default]
+Releasing state lock. This may take a few moments...
+
+Apply complete! Resources: 8 added, 0 changed, 0 destroyed.
+
+Outputs:
+
+blob_endpoint = "https://cellanalysis7c3dba01.blob.core.windows.net/"
+container_urls = {
+  "masks" = "https://cellanalysis7c3dba01.blob.core.windows.net/masks"
+  "models" = "https://cellanalysis7c3dba01.blob.core.windows.net/models"
+  "raw-images" = "https://cellanalysis7c3dba01.blob.core.windows.net/raw-images"
+  "work" = "https://cellanalysis7c3dba01.blob.core.windows.net/work"
+}
+resource_group_name = "rg-cellanalysis7c3dba01"
+storage_account_name = "cellanalysis7c3dba01"
+```
+
+**What Azure itself says was created.** These read the settings back from Azure, not from Terraform:
+
+```bash
+az storage account show --name cellanalysis7c3dba01 --resource-group rg-cellanalysis7c3dba01 --output json --query '{location:location, kind:kind, sku:sku.name, accessTier:accessTier, allowBlobPublicAccess:allowBlobPublicAccess, allowSharedKeyAccess:allowSharedKeyAccess, httpsOnly:enableHttpsTrafficOnly, minimumTlsVersion:minimumTlsVersion}'
+```
+
+```text
+{
+  "accessTier": "Hot",
+  "allowBlobPublicAccess": false,
+  "allowSharedKeyAccess": false,
+  "httpsOnly": true,
+  "kind": "StorageV2",
+  "location": "swedencentral",
+  "minimumTlsVersion": "TLS1_2",
+  "sku": "Standard_LRS"
+}
+```
+
+```bash
+az storage container-rm list --storage-account cellanalysis7c3dba01 --resource-group rg-cellanalysis7c3dba01 --output table --query '[].{name:name, publicAccess:publicAccess, hasImmutabilityPolicy:hasImmutabilityPolicy}'
+az storage container immutability-policy show --account-name cellanalysis7c3dba01 --resource-group rg-cellanalysis7c3dba01 --container-name models --output json --query '{days:immutabilityPeriodSinceCreationInDays, state:state}'
+```
+
+```text
+Name        PublicAccess    HasImmutabilityPolicy
+----------  --------------  -----------------------
+masks       None            False
+models      None            True
+raw-images  None            False
+work        None            False
+{
+  "days": 180,
+  "state": "Unlocked"
+}
+```
+
+```bash
+az storage account management-policy show --account-name cellanalysis7c3dba01 --resource-group rg-cellanalysis7c3dba01 --output json --query 'policy.rules[].{name:name, prefix:definition.filters.prefixMatch, actions:definition.actions.baseBlob}'
+```
+
+```text
+[
+  {
+    "actions": {
+      "delete": {
+        "daysAfterCreationGreaterThan": 30.0,
+        [...]
+      },
+      [...]
+      "tierToCool": {
+        "daysAfterCreationGreaterThan": 7.0,
+        [...]
+      },
+      "tierToHot": null
+    },
+    "name": "raw-images-cool-then-delete",
+    "prefix": [
+      "raw-images/"
+    ]
+  },
+  {
+    "actions": {
+      "delete": {
+        "daysAfterCreationGreaterThan": 30.0,
+        [...]
+      },
+      [...]
+      "tierToCool": null,
+      "tierToHot": null
+    },
+    "name": "masks-delete",
+    "prefix": [
+      "masks/"
+    ]
+  }
+]
+```
+
+No rule names `models/` or `work/`, so nothing there expires.
+
+**The shared state.** The state is one blob in the state account, and it is free again after the run:
+
+```bash
+az storage blob list --account-name tfstate7c3dba01 --container-name tfstate --auth-mode login --output table --query '[].{name:name, bytes:properties.contentLength, lease:properties.lease.state}'
+```
+
+```text
+Name             Bytes    Lease
+---------------  -------  ---------
+storage.tfstate  25034    available
+```
+
+The lines "Acquiring state lock" and "Releasing state lock" in the outputs above are the lock on this blob.
+
+**Cleanup.** The first try failed before it changed anything, because the name lookup of this
+machine timed out:
+
+```bash
+terraform destroy -input=false -auto-approve -no-color -lock-timeout=5m
+```
+
+```text
+Error: executing request: Get "https://tfstate7c3dba01.blob.core.windows.net/tfstate/storage.tfstate": dial tcp: lookup tfstate7c3dba01.blob.core.windows.net on 10.255.255.254:53: read udp 10.255.255.254:51046->10.255.255.254:53: i/o timeout
+```
+
+The same command again, a minute later:
+
+```text
+[...]
+azurerm_storage_management_policy.retention: Destruction complete after 2s
+azurerm_storage_container_immutability_policy.models: Destruction complete after 3s
+azurerm_storage_container.this["models"]: Destruction complete after 1s
+azurerm_storage_container.this["masks"]: Destruction complete after 1s
+azurerm_storage_container.this["work"]: Destruction complete after 1s
+azurerm_storage_container.this["raw-images"]: Destruction complete after 3s
+azurerm_storage_account.main: Destruction complete after 4s
+[...]
+azurerm_resource_group.storage: Destruction complete after 29s
+Releasing state lock. This may take a few moments...
+
+Destroy complete! Resources: 8 destroyed.
+```
+
+```bash
+az group exists --name rg-cellanalysis7c3dba01
+terraform state list | wc -l
+```
+
+```text
+false
+0
+```
+
+The resource group is gone and the state lists no resource.

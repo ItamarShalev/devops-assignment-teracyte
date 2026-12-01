@@ -35,6 +35,42 @@ make down            # stop everything; the data volume is kept
 - `make lock` writes `requirements.lock` again. Run it after changing a requirement file.
 - `docker compose --profile jobs down --volumes` also deletes the generated data.
 
+**The storage, with Terraform.** The checks need only Docker and reach no cloud:
+
+```bash
+make tf-check        # format, init without a backend, validate
+make tf-lint         # TFLint
+```
+
+A real deployment is optional and is not needed to review this repository. It creates resources
+in an Azure subscription, so it costs money once data is stored. Before the first one, these
+must exist, and they are created once by a person, not by Terraform:
+
+1. An Azure subscription, with the Azure CLI signed in (`az login`).
+2. A storage account for the Terraform state, with a container named `tfstate`, shared keys off,
+   and the role "Storage Blob Data Contributor" on it for whoever runs Terraform.
+3. A copy of `infra/terraform.tfvars.example` named `infra/terraform.tfvars`, with a storage
+   account name that is free in all of Azure.
+4. Only for the workflow `ci-infra`: a user-assigned managed identity that trusts this
+   repository (one federated credential for `pull_request`, one for the environment
+   `production`), with the roles "Contributor" on the subscription and "Storage Blob Data
+   Contributor" on the state account; the secrets `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` and
+   `AZURE_SUBSCRIPTION_ID`; the variables `TFSTATE_RESOURCE_GROUP` and
+   `TFSTATE_STORAGE_ACCOUNT`; and the environment `production`, limited to protected branches.
+
+From a laptop, with Terraform 1.17 installed, in `infra/`:
+
+```bash
+export ARM_SUBSCRIPTION_ID=$(az account show --query id --output tsv)
+terraform init -backend-config=resource_group_name=<state group> -backend-config=storage_account_name=<state account>
+terraform plan       # show what would change
+terraform apply      # deploy
+terraform destroy    # cleanup: removes the storage account and everything in it
+```
+
+Through GitHub: a pull request that changes `infra/` shows the plan in the workflow `ci-infra`,
+and merging it applies the plan. Cleanup is always `terraform destroy` from a laptop.
+
 The commands that train, publish and promote a model are in [models/README.md](models/README.md).
 The real output of these commands is in [EVIDENCE.md](EVIDENCE.md).
 The reason behind each choice is in [ARCHITECTURE_AND_DECISIONS.md](ARCHITECTURE_AND_DECISIONS.md).
