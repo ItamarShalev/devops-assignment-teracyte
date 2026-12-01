@@ -59,6 +59,14 @@ def output_is_valid(
     )
 
 
+def models_in_outputs(work_dir: Path, image_ids: list[str]) -> set[str]:
+    """Return every model digest that the saved inference outputs of these images name."""
+    return {
+        json.loads((work_dir / image_id / "inference.json").read_text()).get("model_sha256", "")
+        for image_id in image_ids
+    }
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Run the starter pipeline locally")
     parser.add_argument("--experiment-id", default="demo-local")
@@ -158,6 +166,14 @@ def main() -> None:
         # Written only after the inference finished: a killed run leaves no record,
         # and its image is computed again.
         inputs.write_text(json.dumps({"image_sha256": image_sha256}) + "\n")
+    # One experiment is one model. If the model file was replaced while the images were
+    # processed, the outputs name two digests, and nothing is written to the databases.
+    models: set[str] = models_in_outputs(work_dir, manifest["image_ids"])
+    if len(models) != 1:
+        sys.exit(
+            f"experiment {args.experiment_id}: the outputs name {len(models)} models, not one: "
+            "the model changed during the run, so run it again"
+        )
     subprocess.run([
         sys.executable, "-m", "pipelines.steps.db_update.run", "--experiment-id", args.experiment_id,
         "--results-dir", str(work_dir),
