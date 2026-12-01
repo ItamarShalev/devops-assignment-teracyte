@@ -21,8 +21,9 @@ PYTEST := python -m pytest -q -p no:cacheprovider
 # Empty: Dev's fixture.
 MODEL_FLAG := $(if $(MODEL),--model $(MODEL))
 # ARGS="..." adds flags of the tool itself to the end of its command, for the rare case
-# that has no setting here. It is free text typed by a person, and CI never sets it.
-ARGS ?=
+# that has no setting here. It is free text typed by a person on the command line.
+# ":=" and not "?=": a variable named ARGS in somebody's shell is not picked up.
+ARGS :=
 # A digest that no real file has. "verify-fail" uses it as the expected value.
 WRONG_SHA256 := 0000000000000000000000000000000000000000000000000000000000000000
 
@@ -128,7 +129,7 @@ fixtures: build-dev ## Generate the five test images and the mock model, inside 
 	$(IN_ANALYSIS) python -m scripts.generate_mock_data
 
 #? EXPERIMENT=<id>    name of the run (default: demo-local)
-#? MODEL=<version>    a published version, or "production" (default: Dev's fixture)
+#? MODEL=<version>    a published version or "production" (default: Dev's fixture)
 #? ARGS="<flags>"     more flags for scripts.run_local
 #? e.g. make analysis EXPERIMENT=run-7 MODEL=production
 analysis: check-names build-dev ## Run the analysis once
@@ -155,7 +156,7 @@ smoke: check-names ## Check the API results and a Celery export of one run
 # ---- Verify an experiment ----
 
 .PHONY: verify verify-fail verify-timeout
-#? MODEL=<version>    a published version, or "production" (default: Dev's fixture)
+#? MODEL=<version>    a published version or "production" (default: Dev's fixture)
 #? ARGS="<flags>"     more flags for tests.e2e_verify, such as --timeout <seconds>
 #? e.g. make verify MODEL=production
 #? e.g. make verify ARGS="--timeout 60"
@@ -275,7 +276,7 @@ fetch: check-names
 #? VERSION=<name>     required: a version, or "production"
 #? FROM=<folder>      use files saved by hand, and skip GitHub
 #? e.g. make download VERSION=production
-#? e.g. make download VERSION=v2 FROM=~/Downloads/model-v2
+#? e.g. make download VERSION=v2 FROM=/home/me/model-v2
 download: check-names build-ml ## Get VERSION, or VERSION=production, into the model store
 	@test "$$VERSION" != production || test -f $(POINTER) \
 		|| { echo "no production release yet: $(POINTER) is missing"; exit 1; }
@@ -312,6 +313,10 @@ build-tflint: ## Build the TFLint image: the version pinned in infra/Dockerfile
 
 tf-lock: build-terraform ## Write infra/.terraform.lock.hcl: the exact provider version
 	$(TERRAFORM) init -backend=false -input=false -upgrade
+	# Record the provider for every machine the team uses, not only for this one.
+	# Without it the checks, which only read the lock file, can fail on a Mac.
+	$(TERRAFORM) providers lock -platform=linux_amd64 -platform=linux_arm64 \
+		-platform=darwin_amd64 -platform=darwin_arm64
 
 #? e.g. make tf-check
 tf-check: build-terraform ## Check the Terraform code: format, providers, syntax. No cloud access
@@ -345,13 +350,11 @@ TERRAFORM_CLOUD := docker run --rm --user $$(id -u):$$(id -g) --env HOME=/tmp $(
 tf-init: build-terraform ## Connect Terraform to the shared state
 	$(TERRAFORM_CLOUD) init -input=false -lockfile=readonly $(TF_BACKEND)
 
-#? Runs in the ci-infra workflow, which signs in to Azure. On a laptop use terraform itself.
-#? ARGS="<flags>"     more flags for terraform plan
-#? e.g. make tf-plan ARGS="-destroy"
+#? Runs in the ci-infra workflow. On a laptop use terraform itself.
 tf-plan: tf-init ## Show what would change in Azure, without changing anything
-	$(TERRAFORM_CLOUD) plan -input=false -lock-timeout=5m $(ARGS)
+	# No lock: a plan changes nothing, and its identity may only read the state.
+	$(TERRAFORM_CLOUD) plan -input=false -lock=false
 
-#? Runs in the ci-infra workflow, which signs in to Azure. On a laptop use terraform itself.
-#? ARGS="<flags>"     more flags for terraform apply
+#? Runs in the ci-infra workflow. On a laptop use terraform itself.
 tf-apply: tf-init ## Create or change the storage in Azure
-	$(TERRAFORM_CLOUD) apply -input=false -auto-approve -lock-timeout=5m $(ARGS)
+	$(TERRAFORM_CLOUD) apply -input=false -auto-approve -lock-timeout=5m
