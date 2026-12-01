@@ -1793,3 +1793,183 @@ data/work/iso-demo-b
 
 Not shown here, because it is design only: namespaces, quotas and expiry in a cluster. They
 are in the decisions file.
+
+## Final checks from a fresh clone
+
+Date: 2026-12-01. Machine: WSL 2. A fresh clone of this repository at commit `a01f45c`, in a
+new folder, so a new Compose project with empty volumes. The services of the working folder
+were stopped first, because both use the same ports. Each command was run once, in this
+order, and `exit code` is printed after it. Long outputs show their last lines.
+For `verify-fail` and `verify-timeout` the first `exit code` line is the verifier's own, 1 and 3,
+which is what each target expects; the second is the target's.
+
+```bash
+make up; echo "exit code: $?"
+```
+
+```text
+[...]
+ Container teracyte-final-postgres-1 Healthy
+ Container teracyte-final-mongo-1 Healthy
+ Container teracyte-final-redis-1 Healthy
+ Container teracyte-final-api-1 Healthy
+ Container teracyte-final-worker-1 Healthy
+exit code: 0
+```
+
+```bash
+make fixtures; echo "exit code: $?"
+```
+
+```text
+[...]
+{"image_ids": ["image-001", "image-002", "image-003", "image-004", "image-005"], "model_path": "data/model/model.weights", "width": 3072, "height": 2048}
+exit code: 0
+```
+
+```bash
+make analysis; echo "exit code: $?"
+```
+
+```text
+[...]
+{"experiment_id": "demo-local", "image_count": 5, "status": "COMPLETED"}
+exit code: 0
+```
+
+```bash
+make smoke; echo "exit code: $?"
+```
+
+```text
+[...]
+docker compose exec -T worker test -s data/objects/reports/demo-local.json
+docker compose logs --tail 3 worker
+worker-1  | [2026-12-01 05:51:31,511: INFO/MainProcess] celery@481d482d349c ready.
+worker-1  | [2026-12-01 05:52:10,874: INFO/MainProcess] Task exports.write_report[ad173db1-f1f4-4248-97a5-4c0dcdc4c44e] received
+worker-1  | [2026-12-01 05:52:10,947: INFO/ForkPoolWorker-1] Task exports.write_report[ad173db1-f1f4-4248-97a5-4c0dcdc4c44e] succeeded in 0.06919885399838677s: 'data/objects/reports/demo-local.json'
+exit code: 0
+```
+
+```bash
+make verify; echo "exit code: $?"
+```
+
+```text
+[...]
+{"experiment_id": "verify-20261201-055215-efa0", "written": 5}
+{"experiment_id": "verify-20261201-055215-efa0", "image_count": 5, "status": "COMPLETED"}
+PASS  analysis time: 20.5 s, the limit is 180 s
+PASS  PostgreSQL rows: found ['image-001', 'image-002', 'image-003', 'image-004', 'image-005']
+PASS  model digest: expected 70b292c8f995c6aa958263c61bbfd4a96a3334466f78b158f7f5015035cbf95f, found ['70b292c8f995c6aa958263c61bbfd4a96a3334466f78b158f7f5015035cbf95f']
+PASS  metric values: foreground_fraction in 0..1, mean_intensity in 0..255
+PASS  MongoDB status: found COMPLETED
+PASS  MongoDB result_count: found 5
+exit code: 0
+```
+
+```bash
+make verify-fail; echo "exit code: $?"
+```
+
+```text
+[...]
+exit code: 1
+exit code: 0
+```
+
+```bash
+make verify-timeout; echo "exit code: $?"
+```
+
+```text
+[...]
+exit code: 3
+exit code: 0
+```
+
+```bash
+make recover; echo "exit code: $?"
+```
+
+```text
+[...]
+PASS  all 17 steps
+exit code: 0
+```
+
+```bash
+make test; echo "exit code: $?"
+```
+
+```text
+[...]
+	tests/test_starter.py tests/test_aggregation.py tests/test_resume.py
+..........                                                               [100%]
+10 passed in 0.50s
+docker build --target train --tag teracyte-train .
+[...]
+docker run --rm teracyte-train python -m pytest -q -p no:cacheprovider tests/test_model_lifecycle.py
+...                                                                      [100%]
+3 passed in 0.28s
+exit code: 0
+```
+
+```bash
+make tf-check; echo "exit code: $?"
+```
+
+```text
+[...]
+Success! The configuration is valid.
+[...]
+exit code: 0
+```
+
+```bash
+make tf-lint; echo "exit code: $?"
+```
+
+```text
+[...]
+docker run --rm --volume "/tmp/claude-1000/-home-tester-workspace-cellflow-mini/3b6af450-9d3b-49e2-89c1-18902fb4c091/scratchpad/teracyte-final/infra":/data:ro teracyte-tflint
+exit code: 0
+```
+
+**A name cannot carry a command.** Make syntax in a setting stops make itself, and the text is
+never run: the word RAN is not printed. Shell characters are refused by the name check.
+
+```bash
+make -n train RUN='$(shell echo RAN >&2)'; echo "exit code: $?"
+```
+
+```text
+Makefile:10: *** RUN must not contain "$".  Stop.
+exit code: 2
+```
+
+```bash
+make check-names VERSION='a;id'; echo "exit code: $?"
+```
+
+```text
+invalid VERSION: use only letters, digits, dot, dash and underscore
+make: *** [Makefile:51: check-names] Error 1
+exit code: 2
+```
+
+**A published model cannot be replaced.** The repository setting, and the release that
+production uses:
+
+```bash
+gh api repos/ItamarShalev/devops-assignment-teracyte/immutable-releases
+gh api repos/ItamarShalev/devops-assignment-teracyte/releases/latest --jq '{tag_name, immutable, prerelease}'
+```
+
+```text
+{"enabled":true,"enforced_by_owner":false}
+{"immutable":true,"prerelease":false,"tag_name":"model-v2"}
+```
+
+Not run in this check: `make download` and `make verify MODEL=production`, which need the
+shared model store. Dev's workflow runs both on every pull request that changes its paths.
