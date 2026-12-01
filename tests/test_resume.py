@@ -52,3 +52,12 @@ def test_a_missing_record_is_not_valid(tmp_path: Path) -> None:
     inference, inputs = saved_output(tmp_path)
     inputs.unlink()
     assert not output_is_valid(inference, inputs, "exp-1", "image-001", IMAGE, MODEL)
+
+
+def test_json_that_is_not_a_record_is_not_valid(tmp_path: Path) -> None:
+    inference, inputs = saved_output(tmp_path)
+    inference.write_text("null")
+    assert not output_is_valid(inference, inputs, "exp-1", "image-001", IMAGE, MODEL)
+    inference, inputs = saved_output(tmp_path)
+    inputs.write_text("[]")
+    assert not output_is_valid(inference, inputs, "exp-1", "image-001", IMAGE, MODEL)

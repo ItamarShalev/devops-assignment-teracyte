@@ -38,6 +38,9 @@ def output_is_valid(
     except (OSError, json.JSONDecodeError):
         # Missing, or cut in the middle by a kill: compute it again.
         return False
+    if not isinstance(output, dict) or not isinstance(recorded, dict):
+        # Valid JSON that is not a record, such as "null": not a result either.
+        return False
     return (
         output.get("experiment_id") == experiment_id
         and output.get("image_id") == image_id

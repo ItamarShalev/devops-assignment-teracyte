@@ -1566,9 +1566,6 @@ decisions file says: the lock on the models does not stop a cleanup.
 Not shown anywhere in this stage: a lifecycle rule acting on a file. No file was stored, and
 a rule needs days to act.
 
-The apply after a merge, and the cleanup after it, are not recorded here yet: they happen
-only when this pull request is merged.
-
 ## Optional task: failure recovery
 
 Date: 2026-12-01. Machine: WSL 2, the services of `make up` running. One command runs the
