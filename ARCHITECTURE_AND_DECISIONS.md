@@ -794,3 +794,60 @@ in its token with numeric ids and the trust rule had the plain name. The error i
 the name that was sent. After the rule was changed the plan passed; both runs are in EVIDENCE,
 stage 5, part C. The ids make the rule stricter: a new repository with the same name does not
 match it.
+
+## Optional task: failure recovery
+
+### One failure boundary, hit at the same place every time
+
+- **The boundary:** the database step commits its rows to PostgreSQL and only then marks the
+  experiment `COMPLETED` in MongoDB. A process that dies between the two leaves rows without
+  a completed experiment. The supplied code marks this gap itself.
+- **How it is injected:** `tests/inject/sitecustomize.py`, a module that Python loads at
+  startup when its folder is on `PYTHONPATH`. In the one run that must fail, it kills the
+  process with `SIGKILL` at the moment the step tries to write `COMPLETED`.
+- **Why this way:** the kill lands at the exact line on every run, and no code of Dev changes.
+- **Alternatives:** a timed `kill` from outside, which lands at a different place each run;
+  stopping the MongoDB container, which is a network failure and not a dead process.
+- **Trade-off:** the test knows one detail of the step, that it writes the word `COMPLETED`.
+  If Dev renames the status, the injection stops firing, and the demo fails loudly at step 1.
+
+### Why a retry is safe
+
+- **No duplicate rows:** the table's key is the experiment and the image, and the step writes
+  with "insert, or update on conflict". A second write replaces the first.
+- **No false completion:** `COMPLETED` is the last thing written, so a failure before it
+  leaves `PENDING`. A full retry also resets the status and removes the old completion fields
+  before any image is processed.
+- **The order has one weak side:** during the gap, and after a failure, PostgreSQL holds rows
+  of an experiment that is not completed. A reader must check the status in MongoDB first.
+  The API endpoint for results reads only PostgreSQL. That is Dev's code, so it is written
+  here and not changed.
+
+### When a saved inference output may be used again
+
+- **The rule:** only when the experiment, the image and the model are the same. Each output
+  file records all three, the model as its SHA-256, so the check needs no other source.
+- **A changed model** makes every saved output invalid: the digest no longer matches, and
+  everything is computed again. The demo shows 0 of 5 valid for another digest.
+- **An incomplete output,** a file cut in the middle by a kill, is not valid JSON and is
+  treated as missing.
+- **What is not covered:** the output does not record a digest of the image. If an image were
+  replaced under the same name, a saved output would look valid. Today raw images are written
+  once and never changed. In production the output should record the image digest too.
+- **Not built:** a runner that resumes by itself. The supplied runner computes everything
+  again, which is always safe and costs time. The demo retries the failed step by hand.
+
+### Celery export retries
+
+- **How it is today:** the export task has no retry setting. With Celery's defaults a task
+  that raises is not run again, and a task is acknowledged when a worker takes it, so a
+  worker that dies in the middle loses it. The user asks for the export again.
+- **Conflicting reports:** every export of one experiment writes the same file name, and its
+  content comes only from the rows in PostgreSQL. Two exports at once write the same content,
+  so the last one wins and nothing conflicts.
+- **Incomplete reports, two ways they can happen today:** the file is written in place, so a
+  reader can see half of it for a moment; and the task does not look at the status, so an
+  export during the gap above reports an experiment that is not completed.
+- **What would prevent both, as design only, because the task is Dev's code:** export only when
+  the status is `COMPLETED`; write to a temporary file and rename it; acknowledge late with a
+  small bounded number of retries, which is safe because the task can run twice.

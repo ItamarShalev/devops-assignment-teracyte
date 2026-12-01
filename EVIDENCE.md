@@ -1565,3 +1565,65 @@ decisions file says: the lock on the models does not stop a cleanup.
 
 Not shown anywhere in this stage: a lifecycle rule acting on a file. No file was stored, and
 a rule needs days to act.
+
+The apply after a merge, and the cleanup after it, are not recorded here yet: they happen
+only when this pull request is merged.
+
+## Optional task: failure recovery
+
+Date: 2026-12-01. Machine: WSL 2, the services of `make up` running. One command runs the
+whole demonstration, and it exits with 0 only when every line is `PASS`:
+
+```bash
+make recover
+```
+
+```text
+docker build --target runtime --tag teracyte-runtime .
+[...]
+docker compose run --rm analysis python -m tests.recovery_demo
+[...]
+experiment: recovery-20261201T042158
+
+1. Run the analysis and kill it before MongoDB is marked COMPLETED
+PASS  the run failed: exit code 1
+
+2. The state the failure left
+PASS  PostgreSQL has the rows: 5 rows
+PASS  MongoDB does not claim completion: found {'status': 'PENDING', 'result_count': None, 'completed_at': None}
+
+3. Which saved inference outputs may be used again
+PASS  same model: 5 of 5 valid
+PASS  another model: 0 of 5 valid
+
+4. Retry only the database step, with the saved outputs
+PASS  the retry passed: 1.5 seconds
+PASS  no duplicate rows: 5 rows
+PASS  PostgreSQL rows: found ['image-001', 'image-002', 'image-003', 'image-004', 'image-005']
+PASS  model digest: expected 70b292c8f995c6aa958263c61bbfd4a96a3334466f78b158f7f5015035cbf95f, found ['70b292c8f995c6aa958263c61bbfd4a96a3334466f78b158f7f5015035cbf95f']
+PASS  metric values: foreground_fraction in 0..1, mean_intensity in 0..255
+PASS  MongoDB status: found COMPLETED
+PASS  MongoDB result_count: found 5
+
+5. Run the whole analysis again on the same experiment
+PASS  the full run passed: 14.4 seconds
+PASS  still no duplicate rows: 5 rows
+PASS  PostgreSQL rows: found ['image-001', 'image-002', 'image-003', 'image-004', 'image-005']
+PASS  model digest: expected 70b292c8f995c6aa958263c61bbfd4a96a3334466f78b158f7f5015035cbf95f, found ['70b292c8f995c6aa958263c61bbfd4a96a3334466f78b158f7f5015035cbf95f']
+PASS  metric values: foreground_fraction in 0..1, mean_intensity in 0..255
+PASS  MongoDB status: found COMPLETED
+PASS  MongoDB result_count: found 5
+```
+
+The lines of the Docker build and of the containers are cut. What each step shows:
+
+- **Step 1** is the interruption. The process of the database step gets `SIGKILL` after its
+  PostgreSQL rows are committed and before MongoDB is updated. The runner sees a failed step
+  and exits with 1.
+- **Step 2** is the state in between: five rows exist, and the experiment is still `PENDING`
+  with no completion time and no count. Nothing claims that the experiment finished.
+- **Step 3** is the reuse rule. The five saved outputs are valid for the model that made them
+  and for no other model.
+- **Step 4** retries only the failed step in 1.5 seconds, where a full run takes 14.4.
+- **Step 5** is the plain retry: the whole analysis again on the same experiment. Still five
+  rows.

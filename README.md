@@ -48,6 +48,9 @@ make verify-timeout  # a one-second limit; the target passes only when the analy
 make down            # stop everything; the data volume is kept
 ```
 
+- `make recover` kills an analysis between the two databases, retries it and verifies the
+  result (the optional failure recovery task).
+
 - The verifier exits with 0 when all checks pass, 1 when a check fails, 2 when the analysis fails
   or the results cannot be read, and 3 on timeout (180 seconds by default). Through `make`, any failure is a nonzero exit code.
 - `make test` runs the unit tests of both teams inside their images.
